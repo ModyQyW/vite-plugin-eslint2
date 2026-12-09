@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [5.3.1](https://github.com/ModyQyW/vite-plugin-eslint2/compare/v5.3.0...v5.3.1) (2026-12-09)
+
+### Bug Fixes
+
+* keep the overlay current, the worker results and the lint filtering ([078779e](https://github.com/ModyQyW/vite-plugin-eslint2/commit/078779e73000ae1cbf8b668cef05e7b58a4f32d1)) - by @ModyQyW
+
 ## [5.3.0](https://github.com/ModyQyW/vite-plugin-eslint2/compare/v5.2.0...v5.3.0) (2026-06-23)
 
 ### Features

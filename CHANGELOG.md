@@ -3,6 +3,20 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [5.3.1](https://github.com/ModyQyW/vite-plugin-eslint2/compare/v5.3.0...v5.3.1) (2026-12-09)
+
+### Features
+
+* **docs:** add canonical, Open Graph and Twitter tags ([47bace8](https://github.com/ModyQyW/vite-plugin-eslint2/commit/47bace8e8400b988597e7f310210ef0e678cb15b)) - by @ModyQyW
+* **docs:** add structured data and a home page h1 ([97b1701](https://github.com/ModyQyW/vite-plugin-eslint2/commit/97b17012851ca4dbcdd53d95c5c31d804e7f9ca5)) - by @ModyQyW
+* **docs:** make the sitemap, hreflang and llms.txt links absolute ([dead752](https://github.com/ModyQyW/vite-plugin-eslint2/commit/dead75231a6a63a1a952f8821264367c77fab551)) - by @ModyQyW
+* **docs:** rename the Why page and answer why not ([52b8edb](https://github.com/ModyQyW/vite-plugin-eslint2/commit/52b8edba5f4755bcdb520bbdf908662a2b3d6d5a)) - by @ModyQyW
+
+### Bug Fixes
+
+* **docs:** point the zh nav at a route that exists ([c0781e1](https://github.com/ModyQyW/vite-plugin-eslint2/commit/c0781e19c6be8a7cb5ed4cf05e39aba4d8e383e2)) - by @ModyQyW
+* keep the overlay current, the worker results and the lint filtering ([078779e](https://github.com/ModyQyW/vite-plugin-eslint2/commit/078779e73000ae1cbf8b668cef05e7b58a4f32d1)) - by @ModyQyW
+
 ## [5.3.0](https://github.com/ModyQyW/vite-plugin-eslint2/compare/v5.2.0...v5.3.0) (2026-06-23)
 
 ### Features
