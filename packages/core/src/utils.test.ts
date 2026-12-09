@@ -1,4 +1,5 @@
-import { createFilter } from "vite";
+import { resolve } from "node:path";
+import { createFilter, normalizePath } from "vite";
 import { describe, expect, it } from "vitest";
 import { toRootFilterRegExps } from "./utils";
 
@@ -43,8 +44,10 @@ describe("toRootFilterRegExps", () => {
   });
 
   it("escapes glob syntax in the root", () => {
-    const [regexp] = toRootFilterRegExps("src/*.ts", "/repo/(app)");
-    expect(regexp?.test("/repo/(app)/src/a.ts")).toBe(true);
-    expect(regexp?.test("/repo/app/src/a.ts")).toBe(false);
+    // `resolve` adds the drive letter on Windows.
+    const base = normalizePath(resolve("/repo"));
+    const [regexp] = toRootFilterRegExps("src/*.ts", `${base}/(app)`);
+    expect(regexp?.test(`${base}/(app)/src/a.ts`)).toBe(true);
+    expect(regexp?.test(`${base}/app/src/a.ts`)).toBe(false);
   });
 });

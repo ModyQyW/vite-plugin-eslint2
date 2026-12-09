@@ -89,22 +89,33 @@ describe("Vite build", () => {
         "src/generated/a.js": "const unused = 1;\nexport const a = 1;\n",
       }),
     );
-    const entry = path.join(root, "src/generated/a.js");
-    const exclude = `${normalizePath(path.relative(process.cwd(), path.dirname(entry)))}/**`;
-    await expect(
-      build({
-        build: {
-          rolldownOptions: { input: entry },
-          write: false,
-        },
-        configFile: false,
-        logLevel: "silent",
-        plugins: [
-          ESLintPlugin({ build: true, cache: false, exclude, test: true }),
-        ],
-        root,
-      }),
-    ).rejects.toThrow("no-unused-vars");
+    // From this cwd `generated/**` matches the entry; from the root it matches nothing.
+    const cwd = vi
+      .spyOn(process, "cwd")
+      .mockReturnValue(path.join(root, "src"));
+    try {
+      await expect(
+        build({
+          build: {
+            rolldownOptions: { input: path.join(root, "src/generated/a.js") },
+            write: false,
+          },
+          configFile: false,
+          logLevel: "silent",
+          plugins: [
+            ESLintPlugin({
+              build: true,
+              cache: false,
+              exclude: "generated/**",
+              test: true,
+            }),
+          ],
+          root,
+        }),
+      ).rejects.toThrow("no-unused-vars");
+    } finally {
+      cwd.mockRestore();
+    }
   });
 
   it("lints an include pattern outside the root", async () => {
