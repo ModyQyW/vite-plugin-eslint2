@@ -7,7 +7,8 @@
       "!**/.pi",
       "!**/.claude",
       "!**/.codex",
-      "!**/lerna.json"
+      "!**/lerna.json",
+      "!**/CHANGELOG.md"
     ]
   },
   "javascript": {
