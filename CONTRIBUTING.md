@@ -4,9 +4,9 @@ This guide covers the architecture and how to get a local environment running.
 
 ## Prerequisites
 
-- Node.js `^22.22.2 || >=24.15.0`. The toolchain needs it; the published package still supports `node>=18`.
+- Node.js `^22.22.2 || >=24.15.0`. The toolchain needs it; the published package supports `^20.19.0 || >=22.12.0`, the same range as Vite 8.
 - pnpm 12, enforced by `only-allow`.
-- ESLint v7 to v10 to run the example.
+- ESLint v10 to run the example.
 
 ## Local development
 
@@ -28,18 +28,18 @@ The example links to the core package through `workspace:*` and resolves it thro
 
 ### Scripts
 
-| Command | Purpose |
-| --- | --- |
-| `pnpm dev` | Watch-build all packages |
-| `pnpm build` | One-shot build (tsdown → `dist/`) |
-| `pnpm typecheck` | `tsc --noEmit`, then the same inside `docs/` |
-| `pnpm test` | Run vitest once |
-| `pnpm test:coverage` | Same, with coverage |
-| `pnpm fix` | Apply Biome fixes through ultracite |
-| `pnpm check` | Report Biome findings without fixing |
-| `pnpm docs:dev` | Run the Rspress docs site locally |
-| `pnpm docs:build` | Build the docs site |
-| `pnpm docs:preview` | Serve the built docs site |
+| Command              | Purpose                                      |
+| -------------------- | -------------------------------------------- |
+| `pnpm dev`           | Watch-build all packages                     |
+| `pnpm build`         | One-shot build (tsdown → `dist/`)            |
+| `pnpm typecheck`     | `tsc --noEmit`, then the same inside `docs/` |
+| `pnpm test`          | Run vitest once                              |
+| `pnpm test:coverage` | Same, with coverage                          |
+| `pnpm fix`           | Apply Biome fixes through ultracite          |
+| `pnpm check`         | Report Biome findings without fixing         |
+| `pnpm docs:dev`      | Run the Rspress docs site locally            |
+| `pnpm docs:build`    | Build the docs site                          |
+| `pnpm docs:preview`  | Serve the built docs site                    |
 
 ### Verifying a change
 
@@ -67,7 +67,7 @@ flowchart TD
   end
 
   subgraph Linter["Linter deep module (linter.ts)"]
-    CreateLinter["createLinter(options, adapters)"]
+    CreateLinter["createLinter(options, adapters, root)"]
     LintFiles["lintFiles<br/>dispatcher:<br/>lintFiles → filter → outputFixes → filterResults → report"]
     FilterResults["filterResults<br/>(results, options) → { results, textType }"]
     Report["report<br/>format + emit (adapters.emit / context.error)"]
@@ -87,18 +87,18 @@ flowchart TD
 
 ### Module responsibilities
 
-| Module | Role | Knows about |
-| --- | --- | --- |
-| `index.ts` | Main-thread adapter. Holds the worker, the linter, the logger, the dev server and the overlay handshake state. Wires `apply`, `configResolved`, `configureServer`, `buildStart`, `resolveId`, `load`, `transformIndexHtml`, `transform`, `buildEnd` and `closeBundle`. | Vite plugin lifecycle, worker lifecycle |
-| `worker.ts` | Worker adapter. Queues `lint` messages one at a time, answers `flush` after the queue drains, and forwards overlay payloads and errors to the main thread. Around 60 lines. | Node `worker_threads` only |
-| `linter.ts` | The deep module. Owns `createLinter`, `filterResults`, `buildOverlayPayload`, `OverlayManager` and `shouldIgnoreModule`, the last three exported for testing. | ESLint only — no Vite server or worker concepts |
-| `utils.ts` | `getOptions`, which turns user options into the fully-defaulted shape. | The options shape only |
+| Module      | Role                                                                                                                                                                                                                                                                   | Knows about                                     |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `index.ts`  | Main-thread adapter. Holds the worker, the linter, the logger, the dev server and the overlay handshake state. Wires `apply`, `configResolved`, `configureServer`, `buildStart`, `resolveId`, `load`, `transformIndexHtml`, `transform`, `buildEnd` and `closeBundle`. | Vite plugin lifecycle, worker lifecycle         |
+| `worker.ts` | Worker adapter. Queues `lint` messages one at a time, answers `flush` after the queue drains, and forwards overlay payloads and errors to the main thread. Around 60 lines.                                                                                            | Node `worker_threads` only                      |
+| `linter.ts` | The deep module. Owns `createLinter`, `filterResults`, `buildOverlayPayload`, `OverlayManager` and `shouldIgnoreModule`, the last three exported for testing.                                                                                                          | ESLint only — no Vite server or worker concepts |
+| `utils.ts`  | `getOptions`, which turns user options into the fully-defaulted shape, and `toRootFilterRegExps`, which builds the `transform` hook filter.                                                                                                                            | The options shape and filter patterns only      |
 
 ### Key design rules
 
 - **`Linter` is the only place that knows how to run one lint pass.** Adapters turn the outside world (Vite hooks, worker messages) into `lint(id, context)` and `lintAll(context)` calls. They never assemble `eslintInstance + formatter + outputFixes` themselves.
 - **`context` is a per-call argument, never a captured closure.** Vite runs `transform` hooks concurrently, so a shared context would be overwritten between lints and emit to the wrong module. The worker passes nothing and gets stdout output.
-- **`adapters` is the seam between the two adapters.** `createLinter(options, adapters)` takes an optional `emit` (how to write formatted text), `onOverlayPayload` (where structured overlay data goes) and `onError` (where an ESLint start failure goes).
+- **`adapters` is the seam between the two adapters.** `createLinter(options, adapters, root)` takes an optional `emit` (how to write formatted text), `onOverlayPayload` (where structured overlay data goes) and `onError` (where an ESLint start failure goes). `root` is Vite's resolved root: it is the base for `include`/`exclude` and the default ESLint `cwd`.
 - **`buildEnd` flushes the worker before it stops it.** The worker queues lint jobs; a `flush` message resolves only after the queue drains. The wait is limited to 120 s; after that, `index.ts` warns. `index.ts` then terminates the worker and clears the reference so a watch rebuild starts a fresh one.
 - **Full-project scans are shared within a build.** With `lintDirtyOnly: false`, the first scan serves subsequent transforms. In dev, a matching file change invalidates the scan before the next matching transform. A full scan replaces the overlay table, so a file that is no longer on disk loses its entry.
 - **Excluded results are dropped before fixes.** `exclude` never reaches ESLint; `lintFiles` filters results with the same `createFilter` matcher before `outputFixes` runs, so excluded files are neither reported nor rewritten.

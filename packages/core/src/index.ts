@@ -2,8 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
-import debugWrap from "debug";
-import * as Vite from "vite";
+import { createDebug } from "obug";
+import type * as Vite from "vite";
 import { composePreambleCode } from "./client/preamble";
 import {
   PLUGIN_NAME,
@@ -11,7 +11,8 @@ import {
   WS_OVERLAY_EVENT,
   WS_RUNTIME_LOADED_EVENT,
 } from "./constants";
-import { createLinter, type EmitFn, type Linter } from "./linter";
+import type { EmitFn, Linter } from "./linter";
+import { createLinter } from "./linter";
 import type {
   CustomOverlayOptions,
   ESLintPluginUserOptions,
@@ -19,9 +20,9 @@ import type {
   WorkerRequest,
   WorkerResponse,
 } from "./types";
-import { getOptions } from "./utils";
+import { getOptions, toRootFilterRegExps } from "./utils";
 
-const debug = debugWrap(PLUGIN_NAME);
+const debug = createDebug(PLUGIN_NAME);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const ext = extname(__filename);
@@ -74,7 +75,7 @@ const WORKER_FLUSH_TIMEOUT_MS = 120_000;
 // `buildEnd` must not stop the worker while it still runs lint jobs, or their
 // results are lost. Send a flush message, wait for the reply, then stop it.
 // Resolves `false` when the wait reaches `WORKER_FLUSH_TIMEOUT_MS`.
-// `Promise.withResolvers` needs Node 22; the published package still supports Node 18.
+// `Promise.withResolvers` needs Node 22; the published package also supports Node 20.19.
 const flushWorker = (target: Worker) =>
   new Promise<boolean>((finish) => {
     const settle = (flushed: boolean) => {
@@ -113,6 +114,18 @@ export default function ESLintPlugin(
   let devServerRef: Vite.ViteDevServer | undefined;
   // Captured in configResolved; the custom overlay only applies in serve.
   let resolvedCommand: "serve" | "build" | undefined;
+  // Captured in configResolved; include/exclude and ESLint resolve against it.
+  let resolvedRoot: string | undefined;
+  // The `transform` hook filter. Vite and Rolldown read it after
+  // `configResolved`, so that hook can replace the patterns for the Vite root.
+  // Until then, the patterns resolve against `process.cwd()`, as the linter does
+  // without a root.
+  const transformIdFilter: { include?: RegExp[]; exclude?: RegExp[] } = {};
+  const setTransformIdFilter = (root: string) => {
+    transformIdFilter.include = toRootFilterRegExps(options.include, root);
+    transformIdFilter.exclude = toRootFilterRegExps(options.exclude, root);
+  };
+  setTransformIdFilter(process.cwd());
 
   // Overlay handshake state, scoped per plugin instance.
   let runtimeLoaded = false;
@@ -206,7 +219,7 @@ export default function ESLintPlugin(
     }
   };
 
-  const plugin: Vite.Plugin = {
+  return {
     name: PLUGIN_NAME,
     apply(config, { command }) {
       debug("==== apply hook ====");
@@ -220,9 +233,10 @@ export default function ESLintPlugin(
       return shouldApply;
     },
     configResolved(config) {
-      // Resolve the logger and command early so hooks can use them. Vite 8's
-      // Environment type has no `command` field; capture it from the config.
-      ({ logger, command: resolvedCommand } = config);
+      // Resolve the logger, command and root early so hooks can use them. Vite
+      // 8's Environment type has no `command` field; capture it from the config.
+      ({ logger, command: resolvedCommand, root: resolvedRoot } = config);
+      setTransformIdFilter(config.root);
     },
     configureServer(server) {
       devServerRef = server;
@@ -276,7 +290,7 @@ export default function ESLintPlugin(
         }
         debug("Initialize worker");
         worker = new Worker(resolve(__dirname, `worker${ext}`), {
-          workerData: { options },
+          workerData: { options, root: resolvedRoot },
           env: getWorkerEnv(),
         });
         worker.on("message", (message: WorkerResponse) => {
@@ -299,13 +313,17 @@ export default function ESLintPlugin(
       // overlay is replaced. Build mode keeps native context.error, no adapter.
       const useCustomOverlayInServe =
         customOverlayEnabled && resolvedCommand === "serve";
-      linter = createLinter(options, {
-        emit: useCustomOverlayInServe ? makeEmit() : undefined,
-        onOverlayPayload: useCustomOverlayInServe
-          ? routeOverlayPayload
-          : undefined,
-        onError: reportError,
-      });
+      linter = createLinter(
+        options,
+        {
+          emit: useCustomOverlayInServe ? makeEmit() : undefined,
+          onOverlayPayload: useCustomOverlayInServe
+            ? routeOverlayPayload
+            : undefined,
+          onError: reportError,
+        },
+        resolvedRoot,
+      );
       // lint on start if needed
       if (options.lintOnStart) {
         debug("Lint on start");
@@ -347,14 +365,19 @@ export default function ESLintPlugin(
         },
       ];
     },
-    async transform(_, id) {
-      debug("==== transform hook ====");
-      // worker
-      if (options.lintInWorker) {
-        worker?.postMessage({ type: "lint", id } satisfies WorkerRequest);
-        return;
-      }
-      return await linter.lint(id, this);
+    // The hook filter keeps the transform hook in Rust: the JavaScript side runs
+    // only for a matching module.
+    transform: {
+      filter: { id: transformIdFilter },
+      async handler(_, id) {
+        debug("==== transform hook ====");
+        // worker
+        if (options.lintInWorker) {
+          worker?.postMessage({ type: "lint", id } satisfies WorkerRequest);
+          return;
+        }
+        return await linter.lint(id, this);
+      },
     },
     async buildEnd() {
       debug("==== buildEnd hook ====");
@@ -384,24 +407,6 @@ export default function ESLintPlugin(
       }
     },
   };
-
-  // With Rolldown, this filter keeps the transform hook in Rust. The hook calls
-  // into JavaScript only for a matching module. `withFilter` exists from Vite 6 on.
-  // Vite resolves relative patterns against `process.cwd()`. The linter filter
-  // uses the same base, so the two filters agree.
-  // biome-ignore lint/suspicious/noUnnecessaryConditions: the installed types always declare `withFilter`.
-  if (Vite.withFilter) {
-    return Vite.withFilter(plugin, {
-      transform: {
-        id: {
-          include: options.include,
-          exclude: options.exclude,
-        },
-      },
-    });
-  }
-
-  return plugin;
 }
 
 export type {

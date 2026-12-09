@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { normalizePath } from "@rollup/pluginutils";
+import { normalizePath } from "vite";
 import { afterEach, describe, expect, it } from "vitest";
 import { createLinter } from "./linter";
 import type { OverlayPayload } from "./types";
@@ -111,6 +111,46 @@ describe("createLinter integration", () => {
     expect(emitted).toHaveLength(0);
   });
 
+  it("uses the Vite root for the default include and ESLint cwd", async () => {
+    const dir = await makeProject(baseProject);
+    const emitted: string[] = [];
+    // The default include is relative. The test process runs from the repo root,
+    // so only the root passed here can make it match.
+    const linter = createLinter(
+      getOptions({}),
+      {
+        emit: ({ formattedText }) => emitted.push(formattedText),
+      },
+      dir,
+    );
+
+    await linter.lint(normalizePath(path.join(dir, "src/a.js")));
+
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]).toContain("no-unused-vars");
+  });
+
+  it("scans the Vite root while honoring an explicit ESLint cwd", async () => {
+    const dir = await makeProject({
+      "eslint.config.mjs": baseProject["eslint.config.mjs"],
+      "app/src/a.js": baseProject["src/a.js"],
+    });
+    const emitted: string[] = [];
+    const linter = createLinter(
+      getOptions({
+        cache: false,
+        cwd: dir,
+        overrideConfigFile: "eslint.config.mjs",
+      }),
+      { emit: ({ formattedText }) => emitted.push(formattedText) },
+      path.join(dir, "app"),
+    );
+
+    await linter.lintAll();
+
+    expect(emitted.join("\n")).toContain("no-unused-vars");
+  });
+
   it("drops excluded results and does not fix excluded files", async () => {
     const dir = await makeProject({
       "eslint.config.mjs":
@@ -128,6 +168,7 @@ describe("createLinter integration", () => {
         lintDirtyOnly: false,
       }),
       { emit: ({ formattedText }) => emitted.push(formattedText) },
+      dir,
     );
 
     await linter.lint(normalizePath(path.join(dir, "src/a.js")));
@@ -152,6 +193,7 @@ describe("createLinter integration", () => {
         lintDirtyOnly: false,
       }),
       { emit: ({ formattedText }) => emitted.push(formattedText) },
+      dir,
     );
 
     const id = normalizePath(path.join(dir, "src/a.js"));
@@ -185,6 +227,7 @@ describe("createLinter integration", () => {
         lintDirtyOnly: false,
       }),
       { onOverlayPayload: (payload) => payloads.push(payload) },
+      dir,
     );
 
     await linter.lintAll();
@@ -216,6 +259,7 @@ describe("createLinter integration", () => {
         lintDirtyOnly: false,
       }),
       { onOverlayPayload: (payload) => payloads.push(payload) },
+      dir,
     );
 
     await linter.lintAll();

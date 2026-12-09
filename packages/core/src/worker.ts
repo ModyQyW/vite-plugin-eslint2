@@ -1,16 +1,18 @@
 import { parentPort, workerData } from "node:worker_threads";
-import debugWrap from "debug";
+import { createDebug } from "obug";
 import { PLUGIN_NAME } from "./constants";
-import { createLinter, type OverlayPayloadSink } from "./linter";
+import type { OverlayPayloadSink } from "./linter";
+import { createLinter } from "./linter";
 import type {
   ESLintPluginOptions,
   WorkerRequest,
   WorkerResponse,
 } from "./types";
 
-const debug = debugWrap(`${PLUGIN_NAME}:worker`);
+const debug = createDebug(`${PLUGIN_NAME}:worker`);
 
 const options = workerData.options as ESLintPluginOptions;
+const root = workerData.root as string | undefined;
 
 // Errors reach the main thread, which owns the logger. A failed ESLint start
 // rejects every later lint with the same error object. Send that error one time.
@@ -36,7 +38,11 @@ const onOverlayPayload: OverlayPayloadSink | undefined = options.customOverlay
   : undefined;
 
 // Worker emits to stdout only: no Vite PluginContext here.
-const linter = createLinter(options, { onOverlayPayload, onError: postError });
+const linter = createLinter(
+  options,
+  { onOverlayPayload, onError: postError },
+  root,
+);
 
 // Lint jobs run one at a time. The main thread sends a flush message in
 // `buildEnd` and stops the worker only after the reply, so no result is lost.

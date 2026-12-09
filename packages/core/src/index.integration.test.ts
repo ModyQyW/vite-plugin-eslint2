@@ -10,8 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { normalizePath } from "@rollup/pluginutils";
-import { build, createLogger, createServer } from "vite";
+import { build, createLogger, createServer, normalizePath } from "vite";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { WS_OVERLAY_EVENT, WS_RUNTIME_LOADED_EVENT } from "./constants";
 import type ESLintPluginFactory from "./index";
@@ -44,9 +43,7 @@ interface CallablePlugin {
   closeBundle?: () => void;
   configResolved?: (config: unknown) => void;
   configureServer?: (server: unknown) => void;
-  transform?:
-    | ((code: unknown, id: string) => Promise<void>)
-    | { handler: (code: unknown, id: string) => Promise<void> };
+  transform?: { handler: (code: unknown, id: string) => Promise<void> };
   transformIndexHtml?: () => unknown;
 }
 
@@ -66,16 +63,80 @@ const makeProject = async (files: Record<string, string>) => {
   return dir;
 };
 
-// Relative patterns resolve against `process.cwd()`, which is the repo here.
-// An absolute pattern selects the files of the temp project.
-const srcPattern = (root: string) =>
-  normalizePath(path.join(root, "src/**/*.js"));
-
 afterEach(async () => {
   await Promise.all(
     createdDirs.map((dir) => rm(dir, { force: true, recursive: true })),
   );
   createdDirs.length = 0;
+});
+
+describe("plugin creation", () => {
+  it("accepts an empty include pattern", () => {
+    // `picomatch.makeRe` throws on an empty string.
+    expect(() =>
+      ESLintPlugin({ include: ["", "src/**/*.js"], test: true }),
+    ).not.toThrow();
+  });
+});
+
+describe("Vite build", () => {
+  it("lints files Vite's root-relative exclude does not match", async () => {
+    // Resolving this exclude from cwd would silently skip the entry.
+    const root = await realpath(
+      await makeProject({
+        "eslint.config.mjs":
+          "export default [{ rules: { 'no-unused-vars': 'error' } }];\n",
+        "src/generated/a.js": "const unused = 1;\nexport const a = 1;\n",
+      }),
+    );
+    const entry = path.join(root, "src/generated/a.js");
+    const exclude = `${normalizePath(path.relative(process.cwd(), path.dirname(entry)))}/**`;
+    await expect(
+      build({
+        build: {
+          rolldownOptions: { input: entry },
+          write: false,
+        },
+        configFile: false,
+        logLevel: "silent",
+        plugins: [
+          ESLintPlugin({ build: true, cache: false, exclude, test: true }),
+        ],
+        root,
+      }),
+    ).rejects.toThrow("no-unused-vars");
+  });
+
+  it("lints an include pattern outside the root", async () => {
+    const base = await realpath(
+      await makeProject({
+        "eslint.config.mjs":
+          "export default [{ rules: { 'no-unused-vars': 'error' } }];\n",
+        "apps/shared/a.js": "const unused = 1;\nexport const a = 1;\n",
+      }),
+    );
+    await expect(
+      build({
+        build: {
+          rolldownOptions: { input: path.join(base, "apps/shared/a.js") },
+          write: false,
+        },
+        configFile: false,
+        logLevel: "silent",
+        plugins: [
+          ESLintPlugin({
+            build: true,
+            cache: false,
+            // ESLint must see the file, so its cwd is the common parent.
+            cwd: base,
+            include: "../shared/**/*.js",
+            test: true,
+          }),
+        ],
+        root: path.join(base, "apps/web"),
+      }),
+    ).rejects.toThrow("no-unused-vars");
+  });
 });
 
 describe("worker lifecycle", () => {
@@ -105,9 +166,7 @@ describe("worker lifecycle", () => {
         ESLintPlugin({
           build: true,
           cache: false,
-          cwd: root,
           formatter: path.join(root, "formatter.mjs"),
-          include: srcPattern(root),
           lintDirtyOnly: false,
           lintInWorker: true,
           test: true,
@@ -167,7 +226,6 @@ describe("worker lifecycle", () => {
         ESLintPlugin({
           build: true,
           eslintPath: path.join(dir, "missing-eslint.mjs"),
-          include: srcPattern(dir),
           lintInWorker: true,
           test: true,
         }),
@@ -224,9 +282,7 @@ describe("custom overlay", () => {
     const plugin = ESLintPlugin({
       cache: false,
       customOverlay: true,
-      cwd: root,
       formatter: path.join(root, "formatter.mjs"),
-      include: srcPattern(root),
       lintOnStart: true,
       test: true,
     }) as unknown as CallablePlugin;
@@ -297,9 +353,7 @@ describe("custom overlay", () => {
     const plugin = ESLintPlugin({
       cache: false,
       customOverlay: true,
-      cwd: root,
       formatter: path.join(root, "formatter.mjs"),
-      include: srcPattern(root),
       test: true,
     }) as unknown as CallablePlugin;
     plugin.configResolved?.({
@@ -329,11 +383,8 @@ describe("custom overlay", () => {
     handlers.get(WS_RUNTIME_LOADED_EVENT)?.();
 
     const file = normalizePath(path.join(root, "src/a.js"));
-    // Vite 8 wraps the hook in `withFilter`, so it can be an object.
-    const { transform } = plugin;
-    const runTransform =
-      typeof transform === "function" ? transform : transform?.handler;
-    await runTransform?.("", file);
+    // The hook filter keeps the hook an object; `configResolved` fills it in.
+    await plugin.transform?.handler("", file);
     expect(sent.at(-1)?.payload).toBeDefined();
 
     handlers.get("watcher:all")?.("unlink", file);

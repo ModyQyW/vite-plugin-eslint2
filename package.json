@@ -16,7 +16,7 @@
   "sideEffects": false,
   "type": "module",
   "scripts": {
-    "build": "rimraf packages/*/dist --glob && pnpm -r --filter=./packages/* run build && pnpm -r run build-post",
+    "build": "rimraf packages/*/dist --glob && pnpm -r --filter=./packages/* run build",
     "check": "ultracite check",
     "dev": "pnpm -r --filter=./packages/* --parallel run dev",
     "docs:build": "pnpm -C docs run build",
@@ -47,7 +47,7 @@
     "unrun": "catalog:",
     "vitest": "catalog:"
   },
-  "packageManager": "pnpm@12.18.0",
+  "packageManager": "pnpm@12.28.0",
   "engines": {
     "node": "^22.22.2 || >=24.15.0"
   }

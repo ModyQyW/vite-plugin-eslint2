@@ -1,4 +1,11 @@
-import type { ESLintPluginOptions, ESLintPluginUserOptions } from "./types";
+import { isAbsolute, posix, resolve } from "node:path";
+import picomatch from "picomatch";
+import { normalizePath } from "vite";
+import type {
+  ESLintPluginOptions,
+  ESLintPluginUserOptions,
+  FilterPattern,
+} from "./types";
 
 export const getOptions = ({
   test,
@@ -37,3 +44,31 @@ export const getOptions = ({
   customOverlay: customOverlay ?? false,
   ...eslintConstructorOptions,
 });
+
+// The characters that `createFilter` escapes in the root before it joins a
+// pattern, so that the root path is not read as glob syntax.
+const GLOB_SYNTAX = /[-^$*+?.()|[\]{}]/gu;
+
+/**
+ * Build the RegExps that Vite's `createFilter` builds for the same patterns and
+ * root. Use them in the `transform` hook filter.
+ *
+ * The hook filter then accepts exactly the modules that the linter filter
+ * accepts. A plain string pattern does not do that, because Vite resolves it
+ * against `process.cwd()`.
+ *
+ * Keep this function in step with `getMatcherString` in Vite's `createFilter`.
+ */
+export const toRootFilterRegExps = (patterns: FilterPattern, root: string) => {
+  const base = normalizePath(resolve(root)).replace(GLOB_SYNTAX, "\\$&");
+  return [patterns]
+    .flat()
+    .map((pattern) =>
+      picomatch.makeRe(
+        isAbsolute(pattern) || pattern.startsWith("**")
+          ? normalizePath(pattern)
+          : posix.join(base, normalizePath(pattern)),
+        { dot: true },
+      ),
+    );
+};

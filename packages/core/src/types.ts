@@ -1,8 +1,7 @@
-import type { CreateFilter } from "@rollup/pluginutils";
 import type * as ESLint from "eslint";
 
 export type FilterPattern = string | string[];
-export type Filter = ReturnType<CreateFilter>;
+export type Filter = (id: string) => boolean;
 
 export interface ESLintPluginOptions extends ESLint.ESLint.Options {
   /**
@@ -100,19 +99,9 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
   /**
    * Which ESLint to lint with. Loaded through [dynamic import](https://javascript.info/modules-dynamic-imports), so read [server.fs](https://vite.dev/config/server-options#server-fs-allow) first.
    *
-   * For the flat config system in ESLint v8, set this to `'eslint/use-at-your-own-risk'`. Put a flat config file in the project root. If your config lives elsewhere, set the `ESLINT_USE_FLAT_CONFIG` environment variable to true. Pass `overrideConfigFile` as well.
+   * Point it at another module that exports the same API to lint with a wrapped ESLint. It must export `ESLint` or `loadESLint`.
    *
-   * See [Flat config rollout plans](https://eslint.org/blog/2023/10/flat-config-rollout-plans/) and [Configuration Files (New)](https://eslint.org/docs/latest/use/configure/configuration-files-new).
-   *
-   * ESLint v10.0.0 and newer only read flat config and no longer provide `'eslint/use-at-your-own-risk'`.
-   *
-   * 用哪个 ESLint 校验。底层是[动态导入](https://javascript.info/modules-dynamic-imports)，请先看 [server.fs](https://cn.vitejs.dev/config/server-options#server-fs-allow)。
-   *
-   * 想在 ESLint v8 里用平面配置，把它设成 `'eslint/use-at-your-own-risk'`。在项目根目录放一个平面配置文件。配置文件在别处的话，把 `ESLINT_USE_FLAT_CONFIG` 环境变量设成 true。还要传 `overrideConfigFile`。
-   *
-   * 见 [Flat config rollout plans](https://eslint.org/blog/2023/10/flat-config-rollout-plans/) 和 [Configuration Files (New)](https://eslint.org/docs/latest/use/configure/configuration-files-new)。
-   *
-   * ESLint v10.0.0 起只认平面配置，不再提供 `'eslint/use-at-your-own-risk'`。
+   * 指向另一个导出同样 API 的模块，就能用包装过的 ESLint 校验。该模块要导出 `ESLint` 或 `loadESLint`。
    *
    * @default "eslint"
    */
@@ -122,7 +111,7 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    *
    * Virtual modules are always ignored, so you do not need to list them here.
    *
-   * Patterns resolve against `process.cwd()`.
+   * Patterns resolve against Vite's root.
    *
    * Patterns use [Picomatch 4](https://github.com/micromatch/picomatch/tree/4.0.7) syntax.
    *
@@ -132,7 +121,7 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    *
    * 虚拟模块一律忽略，这里不用管。
    *
-   * 模式按 `process.cwd()` 解析。
+   * 模式按 Vite 的 root 解析。
    *
    * 模式使用 [Picomatch 4](https://github.com/micromatch/picomatch/tree/4.0.7) 语法。
    *
@@ -140,9 +129,9 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    */
   exclude: FilterPattern;
   /**
-   * Name or path of a formatter, [loaded](https://eslint.org/docs/developer-guide/nodejs-api#-eslintloadformatternameorpath) to turn results into a human- or machine-readable string.
+   * Name or path of a formatter, [loaded](https://eslint.org/docs/latest/integrate/nodejs-api#-eslintloadformatternameorpath) to turn results into a human- or machine-readable string.
    *
-   * 格式化器的名称或路径，用来[加载格式化器](https://eslint.org/docs/developer-guide/nodejs-api#-eslintloadformatternameorpath)，把校验结果转成人类或机器能读的字符串。
+   * 格式化器的名称或路径，用来[加载格式化器](https://eslint.org/docs/latest/integrate/nodejs-api#-eslintloadformatternameorpath)，把校验结果转成人类或机器能读的字符串。
    *
    * @default "stylish"
    */
@@ -150,24 +139,24 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
   /**
    * The files you want linted. You rarely need to change it, unless `include` and `exclude` overlap.
    *
-   * Patterns resolve against `process.cwd()`. ESLint finds its config file and resolves relative patterns from `cwd`, which defaults to `process.cwd()`.
+   * Patterns resolve against Vite's root. ESLint runs with `cwd` set to that root unless you set `cwd` yourself.
    *
    * How the value is used depends on which hooks run:
    *
    * - The plugin selects modules with [Picomatch 4](https://github.com/micromatch/picomatch/tree/4.0.7).
-   * - Full-project scans pass the patterns to ESLint's [lintFiles](https://eslint.org/docs/latest/integrate/nodejs-api#-eslintlintfilespatterns), so the patterns must also work with your ESLint version.
+   * - Full-project scans pass the root-resolved patterns to ESLint's [lintFiles](https://eslint.org/docs/latest/integrate/nodejs-api#-eslintlintfilespatterns), so the patterns must also work with your ESLint version.
    * - In every mode, the plugin filters results before reporting or writing fixes.
    *
    * Do not start a pattern with `!`. Negated patterns are not supported here; use `exclude`.
    *
    * 要校验的文件。除非 `include` 和 `exclude` 的范围有重合，一般不用改。
    *
-   * 模式按 `process.cwd()` 解析。ESLint 从 `cwd` 查找配置文件、解析相对模式，`cwd` 默认就是 `process.cwd()`。
+   * 模式按 Vite 的 root 解析。ESLint 的 `cwd` 默认就是这个 root，除非你自己设了 `cwd`。
    *
    * 这个值怎么用，取决于哪个钩子在跑：
    *
    * - 插件用 [Picomatch 4](https://github.com/micromatch/picomatch/tree/4.0.7) 筛选模块。
-   * - 全项目扫描把模式交给 ESLint 的 [lintFiles](https://eslint.org/docs/latest/integrate/nodejs-api#-eslintlintfilespatterns)，因此模式也必须兼容你使用的 ESLint 版本。
+   * - 全项目扫描把按 Vite root 解析的模式交给 ESLint 的 [lintFiles](https://eslint.org/docs/latest/integrate/nodejs-api#-eslintlintfilespatterns)，因此模式也必须兼容你使用的 ESLint 版本。
    * - 无论哪种模式，插件都会在上报或写入修复前过滤结果。
    *
    * 不要在模式开头使用 `!`。这里不支持否定模式，请改用 `exclude`。

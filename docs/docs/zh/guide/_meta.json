@@ -2,10 +2,12 @@
   { "type": "file", "name": "why", "label": "为什么用，为什么不用" },
   { "type": "file", "name": "getting-started", "label": "起步" },
   { "type": "file", "name": "options", "label": "选项配置" },
+  { "type": "file", "name": "compatibility", "label": "版本兼容" },
+  { "type": "file", "name": "upgrade", "label": "升级" },
   {
     "type": "file",
     "name": "migrate-from-vite-plugin-eslint",
-    "label": "从 vite-plugin-eslint 迁移"
+    "label": "迁移"
   },
   { "type": "file", "name": "faq", "label": "常见问题" }
 ]

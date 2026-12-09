@@ -26,42 +26,25 @@
   "type": "module",
   "exports": {
     ".": {
-      "import": {
-        "types": "./dist/index.d.mts",
-        "default": "./dist/index.mjs"
-      },
-      "require": {
-        "types": "./dist/index.d.cts",
-        "default": "./dist/index.cjs"
-      }
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
     }
   },
-  "main": "./dist/index.cjs",
-  "module": "./dist/index.mjs",
   "types": "./dist/index.d.mts",
-  "typesVersions": {
-    "*": {
-      "*": [
-        "./dist/*",
-        "./dist/index.d.mts"
-      ]
-    }
-  },
   "files": [
     "dist"
   ],
   "scripts": {
     "build": "tsdown",
-    "build-post": "exit 0",
     "dev": "tsdown --watch",
     "prepublishOnly": "pnpm build"
   },
   "dependencies": {
-    "@rollup/pluginutils": "catalog:",
-    "debug": "catalog:"
+    "obug": "catalog:",
+    "picomatch": "catalog:"
   },
   "devDependencies": {
-    "@types/debug": "catalog:",
+    "@types/picomatch": "catalog:",
     "eslint": "catalog:",
     "picocolors": "catalog:",
     "tsdown": "catalog:",
@@ -70,26 +53,12 @@
     "vitest": "catalog:"
   },
   "peerDependencies": {
-    "@types/eslint": "^7.0.0 || ^8.0.0 || ^9.0.0",
-    "eslint": "^7.0.0 || ^8.0.0 || ^9.0.0 || ^10.0.0",
-    "rolldown": "^1.0.0-0 || ^1.0.0",
-    "rollup": "^2.0.0 || ^3.0.0 || ^4.0.0",
-    "vite": "^2.0.0 || ^3.0.0 || ^4.0.0 || ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0"
+    "eslint": "^10.0.0",
+    "vite": "^8.0.0"
   },
-  "peerDependenciesMeta": {
-    "@types/eslint": {
-      "optional": true
-    },
-    "rolldown": {
-      "optional": true
-    },
-    "rollup": {
-      "optional": true
-    }
-  },
-  "packageManager": "pnpm@12.18.0",
+  "packageManager": "pnpm@12.28.0",
   "engines": {
-    "node": ">=18"
+    "node": "^20.19.0 || >=22.12.0"
   },
   "publishConfig": {
     "access": "public",

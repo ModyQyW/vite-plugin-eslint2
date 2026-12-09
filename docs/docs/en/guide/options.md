@@ -1,6 +1,8 @@
 # Options
 
-You can pass ESLint [Node.js API constructor options](https://eslint.org/docs/developer-guide/nodejs-api#-new-eslintoptions) to the plugin, and you can also pass the extra options it adds on top.
+You can pass ESLint [Node.js API constructor options](https://eslint.org/docs/latest/integrate/nodejs-api#-new-eslintoptions) to the plugin, and you can also pass the extra options it adds on top.
+
+Each option lists the release that added it and each later release that changed its default or its meaning. Releases before 3.2.0 were published as `@modyqyw/vite-plugin-eslint`; the version numbers continue across the rename.
 
 ## Constructor Options
 
@@ -10,6 +12,7 @@ The common ones are listed below; the link above has the full set.
 
 - Type: `boolean`
 - Default: `false`
+- Since: v1.0.0
 
 Fix problems automatically.
 
@@ -18,6 +21,7 @@ Fix problems automatically.
 - Type: `boolean`
 - ESLint default: `false`
 - Plugin default: `true`
+- Since: v1.0.0
 
 Turn on ESLint's cache. ESLint disables it, the plugin enables it for speed.
 
@@ -25,6 +29,8 @@ Turn on ESLint's cache. ESLint disables it, the plugin enables it for speed.
 
 - Type: `string`
 - Default: `.eslintcache`
+- Since: v1.0.0
+- Changed: v3.0.0 — the default became `.eslintcache`. Earlier releases kept the cache in Vite's cache directory.
 
 Where the cache file lives.
 
@@ -36,6 +42,7 @@ These are the options the plugin adds.
 
 - Type: `boolean`
 - Default: `false`
+- Since: v4.1.0
 
 Run ESLint under `test` mode. See [Command Line Interface](https://vite.dev/guide/#command-line-interface) and [Configuring Vitest](https://vitest.dev/guide/#configuring-vitest).
 
@@ -43,6 +50,7 @@ Run ESLint under `test` mode. See [Command Line Interface](https://vite.dev/guid
 
 - Type: `boolean`
 - Default: `true`
+- Since: v2.1.0
 
 Run ESLint under the `serve` command. See [Command Line Interface](https://vite.dev/guide/#command-line-interface).
 
@@ -50,6 +58,8 @@ Run ESLint under the `serve` command. See [Command Line Interface](https://vite.
 
 - Type: `boolean`
 - Default: `false`
+- Since: v2.1.0
+- Changed: v3.0.0 — the default became `false`.
 
 Run ESLint under the `build` command. See [Command Line Interface](https://vite.dev/guide/#command-line-interface).
 
@@ -57,15 +67,18 @@ Run ESLint under the `build` command. See [Command Line Interface](https://vite.
 
 - Type: `string | string[]`
 - Default: `['src/**/*.{js,jsx,ts,tsx,vue,svelte}']`
+- Since: v1.0.0
+- Changed: v2.0.0 — accepts strings only, no regular expressions. The default became the `src` patterns.
+- Changed: v6.0.0 — relative patterns resolve against the Vite root. Earlier releases resolved them against the working directory.
 
 The files you want linted. You rarely need to change it, unless `include` and `exclude` overlap.
 
-Patterns resolve against `process.cwd()`. ESLint finds its config file and resolves relative patterns from `cwd`, which defaults to `process.cwd()`.
+Patterns resolve against Vite's root. ESLint runs with `cwd` set to that root unless you set `cwd` yourself.
 
 How the value is used depends on which hooks run:
 
 - The plugin selects modules with [Picomatch 4](https://github.com/micromatch/picomatch/tree/4.0.7).
-- Full-project scans pass the patterns to ESLint's [lintFiles](https://eslint.org/docs/latest/integrate/nodejs-api#-eslintlintfilespatterns), so the patterns must also work with your ESLint version.
+- Full-project scans pass the root-resolved patterns to ESLint's [lintFiles](https://eslint.org/docs/latest/integrate/nodejs-api#-eslintlintfilespatterns), so the patterns must also work with your ESLint version.
 - In every mode, the plugin filters results before reporting or writing fixes.
 
 Do not start a pattern with `!`. `include` does not support a negated pattern. Put the file in `exclude` instead.
@@ -74,12 +87,15 @@ Do not start a pattern with `!`. `include` does not support a negated pattern. P
 
 - Type: `string | string[]`
 - Default: `['node_modules', 'virtual:']`
+- Since: v1.0.0
+- Changed: v2.0.0 — accepts strings only, no regular expressions. The default became `['node_modules', 'virtual:']`.
+- Changed: v6.0.0 — relative patterns resolve against the Vite root. Earlier releases resolved them against the working directory.
 
 The files you do not want linted. You rarely need to change it, unless `include` and `exclude` overlap.
 
 Virtual modules are always ignored, so you do not need to list them here.
 
-Patterns resolve against `process.cwd()`.
+Patterns resolve against Vite's root.
 
 Patterns use [Picomatch 4](https://github.com/micromatch/picomatch/tree/4.0.7) syntax.
 
@@ -89,26 +105,25 @@ With `lintOnStart` on or `lintDirtyOnly` off, this value is not passed to ESLint
 
 - Type: `string`
 - Default: `"eslint"`
+- Since: v1.1.0
 
 Which ESLint to lint with. Loaded through [dynamic import](https://javascript.info/modules-dynamic-imports), so read [server.fs](https://vite.dev/config/server-options#server-fs-allow) first.
 
-For the flat config system in ESLint v8, set this to `'eslint/use-at-your-own-risk'`. Put a flat config file in the project root. If your config lives elsewhere, set the `ESLINT_USE_FLAT_CONFIG` environment variable to true. Pass `overrideConfigFile` as well.
-
-See [Flat config rollout plans](https://eslint.org/blog/2023/10/flat-config-rollout-plans/) and [Configuration Files (New)](https://eslint.org/docs/latest/use/configure/configuration-files-new).
-
-ESLint v10.0.0 and newer only read flat config and no longer provide `'eslint/use-at-your-own-risk'`. See [ESLint v10.0.0 released](https://eslint.org/blog/2026/02/eslint-v10.0.0-released/).
+Point it at another module that exports the same API to lint with a wrapped ESLint. It must export `ESLint` or `loadESLint`.
 
 ### `formatter`
 
 - Type: `string`
 - Default: `"stylish"`
+- Since: v1.0.0
 
-Name or path of a formatter, [loaded](https://eslint.org/docs/developer-guide/nodejs-api#-eslintloadformatternameorpath) to turn results into a human- or machine-readable string.
+Name or path of a formatter, [loaded](https://eslint.org/docs/latest/integrate/nodejs-api#-eslintloadformatternameorpath) to turn results into a human- or machine-readable string.
 
 ### `lintInWorker`
 
 - Type: `boolean`
 - Default: `false`
+- Since: v3.1.0
 
 Lint in a [worker thread](https://nodejs.org/api/worker_threads.html#portpostmessagevalue-tran).
 
@@ -122,6 +137,7 @@ The build waits for the worker to finish its lint jobs before it stops the worke
 
 - Type: `false | true | CustomOverlayOptions`
 - Default: `false`
+- Since: v5.3.0
 
 Use the plugin's own overlay instead of Vite's native error overlay.
 
@@ -164,6 +180,7 @@ eslint({
 
 - Type: `"tl" | "tr" | "bl" | "br"`
 - Default: `"br"`
+- Since: v5.3.0
 
 Corner of the viewport that holds the badge and panel.
 
@@ -171,6 +188,7 @@ Corner of the viewport that holds the badge and panel.
 
 - Type: `boolean | "error"`
 - Default: `"error"`
+- Since: v5.3.0
 
 Whether the panel starts open. `"error"` opens it only when there is at least one error.
 
@@ -178,12 +196,14 @@ Whether the panel starts open. `"error"` opens it only when there is at least on
 
 - Type: `number`
 - Default: `99998`
+- Since: v5.3.0
 
 The overlay's z-index. Configurable because design systems sometimes sit on high layers.
 
 #### `customOverlay.theme`
 
 - Type: `Partial<Record<ThemeKey, string>>`
+- Since: v5.3.0
 
 Override the overlay's CSS variables. The keys are fixed:
 
@@ -199,6 +219,7 @@ Override the overlay's CSS variables. The keys are fixed:
 
 - Type: `boolean`
 - Default: `false`
+- Since: v2.0.0
 
 Lint the files matched by `include` once, in `buildStart`, to catch problems early.
 
@@ -208,6 +229,7 @@ Without a warm cache and with `lintInWorker` off, this makes the first Vite star
 
 - Type: `boolean`
 - Default: `true`
+- Since: v4.0.0
 
 Outside `buildStart`, lint only the files that changed and are not matched by `exclude`.
 
@@ -217,6 +239,7 @@ When off, lint the entire project once per build. In dev, the first matching tra
 
 - Type: `boolean`
 - Default: `true`
+- Since: v1.1.0
 
 Report errors.
 
@@ -224,6 +247,7 @@ Report errors.
 
 - Type: `boolean`
 - Default: `false`
+- Since: v1.2.0
 
 Report errors as warnings. Handy while prototyping.
 
@@ -231,6 +255,7 @@ Report errors as warnings. Handy while prototyping.
 
 - Type: `boolean`
 - Default: `true`
+- Since: v1.1.0
 
 Report warnings.
 
@@ -238,5 +263,6 @@ Report warnings.
 
 - Type: `boolean`
 - Default: `false`
+- Since: v1.2.0
 
 Report warnings as errors.

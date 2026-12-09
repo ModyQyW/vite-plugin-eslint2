@@ -11,13 +11,13 @@ See [Conventional Commits](https://conventionalcommits.org) for commit guideline
 
 ### Bug Fixes
 
-* keep the overlay current, the worker results and the lint filtering ([078779e](https://github.com/ModyQyW/vite-plugin-eslint2/commit/078779e73000ae1cbf8b668cef05e7b58a4f32d1)) - by @ModyQyW
+- keep the overlay current, the worker results and the lint filtering ([078779e](https://github.com/ModyQyW/vite-plugin-eslint2/commit/078779e73000ae1cbf8b668cef05e7b58a4f32d1)) - by @ModyQyW
 
 ## [5.3.0](https://github.com/ModyQyW/vite-plugin-eslint2/compare/v5.2.0...v5.3.0) (2026-06-23)
 
 ### Features
 
-* **core:** add customOverlay option for browser-native ESLint overlay ([#52](https://github.com/ModyQyW/vite-plugin-eslint2/issues/52)) ([0f45ff5](https://github.com/ModyQyW/vite-plugin-eslint2/commit/0f45ff5902c4133cafd1c5ba98c8e0e150a7b726)) - by @ModyQyW
+- **core:** add customOverlay option for browser-native ESLint overlay ([#52](https://github.com/ModyQyW/vite-plugin-eslint2/issues/52)) ([0f45ff5](https://github.com/ModyQyW/vite-plugin-eslint2/commit/0f45ff5902c4133cafd1c5ba98c8e0e150a7b726)) - by @ModyQyW
 
 ## [5.2.0](https://github.com/ModyQyW/vite-plugin-eslint2/compare/v5.1.0...v5.2.0) (2026-06-22)
 
@@ -27,19 +27,19 @@ See [Conventional Commits](https://conventionalcommits.org) for commit guideline
 
 ### Features
 
-* support vite8 ([7679284](https://github.com/ModyQyW/vite-plugin-eslint2/commit/7679284600464495ea8b9781246e565ba7425ca8)) - by @ModyQyW
+- support vite8 ([7679284](https://github.com/ModyQyW/vite-plugin-eslint2/commit/7679284600464495ea8b9781246e565ba7425ca8)) - by @ModyQyW
 
 ## [5.0.5](https://github.com/ModyQyW/vite-plugin-eslint2/compare/v5.0.4...v5.0.5) (2026-02-09)
 
 ### Features
 
-* support eslint v10, bump example ([4f53f72](https://github.com/ModyQyW/vite-plugin-eslint2/commit/4f53f722b542f36283d8d4558adcd368adc7138b)) - by @ModyQyW
+- support eslint v10, bump example ([4f53f72](https://github.com/ModyQyW/vite-plugin-eslint2/commit/4f53f722b542f36283d8d4558adcd368adc7138b)) - by @ModyQyW
 
 ## [5.0.4](https://github.com/ModyQyW/vite-plugin-eslint2/compare/v5.0.3...v5.0.4) (2025-07-04)
 
 ### Bug Fixes
 
-* support vite 7 ([22ae6ed](https://github.com/ModyQyW/vite-plugin-eslint2/commit/22ae6edac921b313f472d37f3369e1a7f8ae7582)) - by @ModyQyW
+- support vite 7 ([22ae6ed](https://github.com/ModyQyW/vite-plugin-eslint2/commit/22ae6edac921b313f472d37f3369e1a7f8ae7582)) - by @ModyQyW
 
 ## [5.0.3](https://github.com/ModyQyW/vite-plugin-eslint2/compare/v5.0.2...v5.0.3) (2024-11-26)
 
@@ -49,7 +49,7 @@ See [Conventional Commits](https://conventionalcommits.org) for commit guideline
 
 ### Bug Fixes
 
-* correct id & filePath params ([1ac2b85](https://github.com/ModyQyW/vite-plugin-eslint2/commit/1ac2b85af8c7205bf1a5c49ba523e354b46eb44a)) - by @
+- correct id & filePath params ([1ac2b85](https://github.com/ModyQyW/vite-plugin-eslint2/commit/1ac2b85af8c7205bf1a5c49ba523e354b46eb44a)) - by @
 
 ## [5.0.1](https://github.com/ModyQyW/vite-plugin-eslint2/compare/v5.0.0...v5.0.1) (2024-10-19)
 
@@ -59,24 +59,24 @@ See [Conventional Commits](https://conventionalcommits.org) for commit guideline
 
 ### ⚠ BREAKING CHANGES
 
-* remove chokidar option
+- remove chokidar option
 
 ### Features
 
-* remove chokidar option ([e33e7f0](https://github.com/ModyQyW/vite-plugin-eslint2/commit/e33e7f0f09b61eba0a0d686c62004658d2a01380)) - by @ModyQyW
+- remove chokidar option ([e33e7f0](https://github.com/ModyQyW/vite-plugin-eslint2/commit/e33e7f0f09b61eba0a0d686c62004658d2a01380)) - by @ModyQyW
 
 ### Bug Fixes
 
-* fix wrong colorize ([cc20565](https://github.com/ModyQyW/vite-plugin-eslint2/commit/cc20565c1463c73ce31641771ccbdcf25c2ea05a)) - by @ModyQyW
-* remove extra parsing ([495b39f](https://github.com/ModyQyW/vite-plugin-eslint2/commit/495b39f41b278224690e636f2e1745cd9eefcb0d)) - by @ModyQyW
-* terminate worker if possible ([3304fb4](https://github.com/ModyQyW/vite-plugin-eslint2/commit/3304fb4719121f1a0b7be9610a7a1e21efaf5935)) - by @ModyQyW
+- fix wrong colorize ([cc20565](https://github.com/ModyQyW/vite-plugin-eslint2/commit/cc20565c1463c73ce31641771ccbdcf25c2ea05a)) - by @ModyQyW
+- remove extra parsing ([495b39f](https://github.com/ModyQyW/vite-plugin-eslint2/commit/495b39f41b278224690e636f2e1745cd9eefcb0d)) - by @ModyQyW
+- terminate worker if possible ([3304fb4](https://github.com/ModyQyW/vite-plugin-eslint2/commit/3304fb4719121f1a0b7be9610a7a1e21efaf5935)) - by @ModyQyW
 
 ## [4.4.2](https://github.com/ModyQyW/vite-plugin-eslint2/compare/v4.4.1...v4.4.2) (2024-09-25)
 
 ### Bug Fixes
 
-* eslintInstance may not be initialized when calling lintFiles in the worker ([#40](https://github.com/ModyQyW/vite-plugin-eslint2/issues/40)) ([afc7bee](https://github.com/ModyQyW/vite-plugin-eslint2/commit/afc7bee0f04a7eb467dab49351bbb25e94bbd2f4)) - by @fuxichen
-* fix types ([654c4bc](https://github.com/ModyQyW/vite-plugin-eslint2/commit/654c4bc018225f8805e597fde27aee8ec810e0b9)) - by @
+- eslintInstance may not be initialized when calling lintFiles in the worker ([#40](https://github.com/ModyQyW/vite-plugin-eslint2/issues/40)) ([afc7bee](https://github.com/ModyQyW/vite-plugin-eslint2/commit/afc7bee0f04a7eb467dab49351bbb25e94bbd2f4)) - by @fuxichen
+- fix types ([654c4bc](https://github.com/ModyQyW/vite-plugin-eslint2/commit/654c4bc018225f8805e597fde27aee8ec810e0b9)) - by @
 
 ## [4.4.1](https://github.com/ModyQyW/vite-plugin-eslint2/compare/v4.4.0...v4.4.1) (2024-09-11)
 

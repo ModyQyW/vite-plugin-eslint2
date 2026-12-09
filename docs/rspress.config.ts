@@ -1,5 +1,6 @@
 import path from "node:path";
-import { defineConfig, type UserConfig } from "@rspress/core";
+import type { UserConfig } from "@rspress/core";
+import { defineConfig } from "@rspress/core";
 
 const siteOrigin = "https://vite-plugin-eslint2.modyqyw.top";
 
@@ -38,7 +39,7 @@ export default defineConfig({
   lang: "en",
   title: "vite-plugin-eslint2",
   description:
-    "Run ESLint inside Vite with a browser overlay, worker linting and auto-fix. Supports Vite 2-8 and ESLint 7-10.",
+    "Run ESLint inside Vite with a browser overlay, worker linting and auto-fix. Supports Vite 8 and ESLint 7-10.",
   siteOrigin,
   icon: "/vite-plugin-eslint2.svg",
   logo: "/vite-plugin-eslint2.svg",
@@ -55,7 +56,7 @@ export default defineConfig({
       label: "简体中文",
       title: "vite-plugin-eslint2",
       description:
-        "在 Vite 里跑 ESLint，带浏览器浮层、worker 和自动修复。支持 Vite 2-8 和 ESLint 7-10。",
+        "在 Vite 里跑 ESLint，带浏览器浮层、worker 和自动修复。支持 Vite 8 和 ESLint 7-10。",
     },
   ],
   globalStyles: path.join(import.meta.dirname, "theme/index.css"),

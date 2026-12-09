@@ -2,10 +2,12 @@
   { "type": "file", "name": "why", "label": "Why & Why not?" },
   { "type": "file", "name": "getting-started", "label": "Getting Started" },
   { "type": "file", "name": "options", "label": "Options" },
+  { "type": "file", "name": "compatibility", "label": "Version Compatibility" },
+  { "type": "file", "name": "upgrade", "label": "Upgrade" },
   {
     "type": "file",
     "name": "migrate-from-vite-plugin-eslint",
-    "label": "Migrate from vite-plugin-eslint"
+    "label": "Migration"
   },
   { "type": "file", "name": "faq", "label": "FAQ" }
 ]

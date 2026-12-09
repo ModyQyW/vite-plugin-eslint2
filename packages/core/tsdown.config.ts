@@ -4,8 +4,8 @@ export default defineConfig([
   {
     entry: ["src/index.ts", "src/worker.ts"],
     clean: true,
-    format: ["esm", "cjs"],
-    target: "node18",
+    format: ["esm"],
+    target: "node20.19",
   },
   {
     // Browser-side custom overlay runtime. Built to a single standalone ESM

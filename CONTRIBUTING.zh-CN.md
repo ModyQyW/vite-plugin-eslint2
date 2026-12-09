@@ -4,9 +4,9 @@
 
 ## 前置条件
 
-- Node.js `^22.22.2 || >=24.15.0`。工具链需要这个版本，发布的包仍然支持 `node>=18`。
+- Node.js `^22.22.2 || >=24.15.0`。工具链需要这个版本；发布的包支持 `^20.19.0 || >=22.12.0`，与 Vite 8 相同。
 - pnpm 12，由 `only-allow` 强制。
-- 运行示例需要 ESLint v7 到 v10。
+- 运行示例需要 ESLint v10。
 
 ## 本地开发
 
@@ -28,18 +28,18 @@ pnpm -C examples/react-ts dev
 
 ### 脚本
 
-| 命令 | 用途 |
-| --- | --- |
-| `pnpm dev` | watch 构建所有包 |
-| `pnpm build` | 一次性构建（tsdown → `dist/`） |
-| `pnpm typecheck` | 先 `tsc --noEmit`，再在 `docs/` 里跑一遍 |
-| `pnpm test` | 跑一次 vitest |
-| `pnpm test:coverage` | 同上，带覆盖率 |
-| `pnpm fix` | 经 ultracite 应用 Biome 修复 |
-| `pnpm check` | 只报告 Biome 问题，不改文件 |
-| `pnpm docs:dev` | 本地跑 Rspress 文档站点 |
-| `pnpm docs:build` | 构建文档站点 |
-| `pnpm docs:preview` | 预览构建好的文档站点 |
+| 命令                 | 用途                                     |
+| -------------------- | ---------------------------------------- |
+| `pnpm dev`           | watch 构建所有包                         |
+| `pnpm build`         | 一次性构建（tsdown → `dist/`）           |
+| `pnpm typecheck`     | 先 `tsc --noEmit`，再在 `docs/` 里跑一遍 |
+| `pnpm test`          | 跑一次 vitest                            |
+| `pnpm test:coverage` | 同上，带覆盖率                           |
+| `pnpm fix`           | 经 ultracite 应用 Biome 修复             |
+| `pnpm check`         | 只报告 Biome 问题，不改文件              |
+| `pnpm docs:dev`      | 本地跑 Rspress 文档站点                  |
+| `pnpm docs:build`    | 构建文档站点                             |
+| `pnpm docs:preview`  | 预览构建好的文档站点                     |
 
 ### 验证改动
 
@@ -67,7 +67,7 @@ flowchart TD
   end
 
   subgraph Linter["Linter 深模块（linter.ts）"]
-    CreateLinter["createLinter(options, adapters)"]
+    CreateLinter["createLinter(options, adapters, root)"]
     LintFiles["lintFiles<br/>调度：<br/>lintFiles → filter → outputFixes → filterResults → report"]
     FilterResults["filterResults<br/>(results, options) → { results, textType }"]
     Report["report<br/>format + emit（adapters.emit / context.error）"]
@@ -87,18 +87,18 @@ flowchart TD
 
 ### 模块职责
 
-| 模块 | 角色 | 知道什么 |
-| --- | --- | --- |
-| `index.ts` | 主线程 adapter。持有 worker、linter、logger、dev server 和遮罩握手状态，接 `apply`、`configResolved`、`configureServer`、`buildStart`、`resolveId`、`load`、`transformIndexHtml`、`transform`、`buildEnd` 和 `closeBundle`。 | Vite 插件生命周期、worker 生命周期 |
-| `worker.ts` | worker adapter。串行处理校验任务，排空队列后回复 `flush`，并把遮罩数据和错误发回主线程。约 60 行。 | 只有 Node 的 `worker_threads` |
-| `linter.ts` | 深模块。包含 `createLinter`、`filterResults`、`buildOverlayPayload`、`OverlayManager` 和 `shouldIgnoreModule`，后三个导出给测试用。 | 只有 ESLint，不碰 Vite server，也不碰 worker |
-| `utils.ts` | `getOptions`，把用户选项补成带默认值的完整形状。 | 只有选项形状 |
+| 模块        | 角色                                                                                                                                                                                                                         | 知道什么                                     |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `index.ts`  | 主线程 adapter。持有 worker、linter、logger、dev server 和遮罩握手状态，接 `apply`、`configResolved`、`configureServer`、`buildStart`、`resolveId`、`load`、`transformIndexHtml`、`transform`、`buildEnd` 和 `closeBundle`。 | Vite 插件生命周期、worker 生命周期           |
+| `worker.ts` | worker adapter。串行处理校验任务，排空队列后回复 `flush`，并把遮罩数据和错误发回主线程。约 60 行。                                                                                                                           | 只有 Node 的 `worker_threads`                |
+| `linter.ts` | 深模块。包含 `createLinter`、`filterResults`、`buildOverlayPayload`、`OverlayManager` 和 `shouldIgnoreModule`，后三个导出给测试用。                                                                                          | 只有 ESLint，不碰 Vite server，也不碰 worker |
+| `utils.ts`  | `getOptions`，把用户选项补成带默认值的完整形状；`toRootFilterRegExps`，生成 `transform` 的钩子过滤器。                                                                                                                       | 只有选项形状和过滤模式                       |
 
 ### 关键设计规则
 
 - **只有 `Linter` 知道怎么跑一次校验。** Adapter 把外面的东西（Vite 钩子、worker 消息）翻译成 `lint(id, context)` 和 `lintAll(context)`，自己从不拼 `eslintInstance + formatter + outputFixes`。
 - **`context` 每次调用都传，不用闭包捕获。** Vite 的 `transform` 钩子是并发跑的，共享一个 context 会被覆盖，结果报到别的模块上。worker 什么都不传，直接打到 stdout。
-- **`adapters` 是两个 adapter 之间的接缝。** `createLinter(options, adapters)` 接受可选的 `emit`（写出格式化文本）、`onOverlayPayload`（发送结构化遮罩数据）和 `onError`（报告 ESLint 启动失败）。
+- **`adapters` 是两个 adapter 之间的接缝。** `createLinter(options, adapters, root)` 接受可选的 `emit`（写出格式化文本）、`onOverlayPayload`（发送结构化遮罩数据）和 `onError`（报告 ESLint 启动失败）。`root` 是 Vite 解析出的项目根目录，也是 `include`/`exclude` 的基准和 ESLint 默认的 `cwd`。
 - **`buildEnd` 等校验队列排空后才停止 worker。** 主线程等待 `flush` 回复，最多等 120 秒，超时会发出警告。之后终止 worker 并清除引用。下一轮 watch 构建会创建新 worker。
 - **同一轮构建共用一次全项目校验。** 关闭 `lintDirtyOnly` 后，后续 transform 共用首次扫描。开发模式下，匹配的文件发生变化后，下一次匹配的 transform 会重新扫描。全项目扫描会替换遮罩表，因此已经不在磁盘上的文件会失去自己的条目。
 - **应用修复前先丢弃被排除的结果。** `exclude` 不会传给 ESLint。`lintFiles` 在 `outputFixes` 前用同一个 `createFilter` 过滤结果，因此被排除的文件既不会上报，也不会改写。

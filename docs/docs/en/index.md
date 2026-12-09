@@ -1,8 +1,8 @@
 ---
 pageType: home
 title: vite-plugin-eslint2
-titleSuffix: ESLint for Vite (Vite 2-8, ESLint 7-10)
-description: vite-plugin-eslint2 runs ESLint inside Vite with a browser overlay, worker linting and auto-fix. Works with Vite 2-8 and ESLint 7-10.
+titleSuffix: ESLint for Vite (Vite 8, ESLint 10)
+description: vite-plugin-eslint2 runs ESLint inside Vite with a browser overlay, worker linting and auto-fix. Works with Vite 8 and ESLint 10.
 
 hero:
   name: vite-plugin-eslint2
@@ -26,9 +26,9 @@ hero:
     alt: vite-plugin-eslint2
 
 features:
-  - title: Vite 2-8, ESLint 7-10
+  - title: Vite 8, ESLint 10
     icon: 🚀
-    details: Any combination in the supported ranges works. The plugin itself needs Node.js 18, and each ESLint major has its own Node.js floor.
+    details: The plugin needs the same Node.js range as Vite 8. ESLint 10 needs Node.js 20.19 or newer.
     link: /guide/getting-started
   - title: Lint off the main thread
     icon: 🧵
@@ -39,4 +39,3 @@ features:
     details: customOverlay renders errors and warnings in a Shadow DOM panel instead of pasting ANSI-colored terminal output into Vite's native overlay.
     link: /guide/options
 ---
-

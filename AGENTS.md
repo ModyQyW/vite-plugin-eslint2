@@ -4,19 +4,19 @@ A Vite plugin that runs ESLint against the modules Vite processes. Published fro
 
 ## Project
 
-- **Runtime.** The repo toolchain needs Node `^22.22.2 || >=24.15.0` (root `engines`), which is what ultracite 8 requires. `.node-version` is `24`; CI tests 22, 24 and 26. The published package declares `engines.node: ">=18"` because it still works with ESLint 7 and Vite 2 — do not raise that floor to match the toolchain.
+- **Runtime.** The repo toolchain needs Node `^22.22.2 || >=24.15.0` (root `engines`), which is what ultracite 8 requires. `.node-version` is `24`; CI tests 22, 24 and 26. The published package declares `engines.node: "^20.19.0 || >=22.12.0"`, the same range as Vite 8. Do not raise that floor to match the toolchain.
 - **Package manager.** pnpm 12, pinned by `packageManager: pnpm@12.18.0`; `preinstall` runs `only-allow pnpm`. Settings live in `pnpm-workspace.yaml`, not `.npmrc` (pnpm 12 reads only auth, registry, TLS, proxy and `local-address` from `.npmrc`). `allowBuilds` is the map that replaced pnpm 10's `onlyBuiltDependencies`.
 - **Dependency versions.** Every `dependencies`/`devDependencies` entry is written as `catalog:` (peer ranges and `workspace:*` are the exceptions). Bump the version in the `catalog:` map of `pnpm-workspace.yaml`; editing a member's `package.json` version string breaks the convention.
-- **Build.** `packages/core/tsdown.config.ts` runs two builds. `src/index.ts` + `src/worker.ts` emit ESM and CJS with `.d.mts`/`.d.cts` at target `node18`, plus a shared `linter-*.mjs`/`.cjs` chunk. `src/client/runtime.ts` emits a browser-only ESM bundle (`dist/client-runtime.js`, `platform: browser`, `target: es2020`, no types) that `index.ts` inlines with `readFileSync`. The public entry is dual: `exports["."].import` (ESM) and `exports["."].require` (CJS), each with its own types file.
-- **Bundled vs external.** `@rollup/pluginutils` and `debug` are real dependencies and stay external. `picocolors` is a devDependency because tsdown bundles it into the output — move it to `dependencies` and the bundle would import it at runtime instead.
-- **Peer dependencies** (`packages/core`): `eslint ^7 || ^8 || ^9 || ^10`, `vite ^2 … ^8`, plus optional `@types/eslint`, `rolldown`, `rollup`. Widening a peer range is a user-facing change.
+- **Build.** `packages/core/tsdown.config.ts` runs two builds. `src/index.ts` + `src/worker.ts` emit ESM with `.d.mts` at target `node20.19`, plus a shared `linter-*.mjs` chunk. `src/client/runtime.ts` emits a browser-only ESM bundle (`dist/client-runtime.js`, `platform: browser`, `target: es2020`, no types) that `index.ts` inlines with `readFileSync`. The package is ESM only: `exports["."]` has `types` and `default`, and no consumer gets a CommonJS build.
+- **Bundled vs external.** `obug` and `picomatch` are real dependencies and stay external. `picocolors` is a devDependency because tsdown bundles it into the output — move it to `dependencies` and the bundle would import it at runtime instead.
+- **Peer dependencies** (`packages/core`): `eslint ^10`, `vite ^8`. ESLint 10 ships its own types, so there is no `@types/eslint` peer. Vite 8 always bundles with Rolldown, so the plugin types use `Vite.Rolldown` and declare no `rollup` or `rolldown` peer. Widening a peer range is a user-facing change.
 - **Workspace.** `docs`, `packages/*`, `examples/*`. Only `packages/core` is published; `docs` and `examples/react-ts` are private. `dist/` is git-ignored and never committed.
 
 ## Commands
 
 ```bash
 pnpm install           # workspace install; pnpm 12 verifies the lockfile against supply-chain policy
-pnpm build             # rimraf packages/*/dist, then tsdown per package, then build-post
+pnpm build             # rimraf packages/*/dist, then tsdown per package
 pnpm dev               # tsdown --watch for packages/* — required while working on an example
 pnpm test              # vitest run (no config file; picks up **/*.test.ts)
 pnpm test:coverage     # same, with @vitest/coverage-v8
@@ -36,16 +36,16 @@ The plugin only lints in `serve` (`build` and `test` default to off), so `vite b
 
 ## Architecture
 
-| Module | Role |
-| --- | --- |
-| `packages/core/src/index.ts` | The Vite plugin object. Wires `apply`, `configResolved`, `configureServer`, `buildStart`, `resolveId`, `load`, `transformIndexHtml`, `transform`, `buildEnd` and `closeBundle`; owns the overlay handshake state and the worker instance. |
-| `packages/core/src/linter.ts` | The deep module. `createLinter(options, adapters)` returns `{ invalidate, lint, lintAll, remove }`; also exports `filterResults`, `buildOverlayPayload`, `OverlayManager` and `shouldIgnoreModule` for testing. Knows ESLint and the Vite plugin-context type; no Vite hooks. |
-| `packages/core/src/worker.ts` | Worker adapter, around 60 lines. Queues `lint` messages one at a time, answers `flush` after the queue drains, and posts overlay payloads and errors to the main thread. It sends a repeated error object one time. |
-| `packages/core/src/client/preamble.ts` | Builds the inline `<script>` that imports the runtime virtual module and calls `inject()`. |
-| `packages/core/src/client/runtime.ts` | Browser half of the custom overlay. Standalone ESM, Shadow DOM, zero imports at runtime. |
-| `packages/core/src/types.ts` | Public option types. JSDoc here is bilingual (English block, then Chinese) and is the source the docs mirror. |
-| `packages/core/src/constants.ts` | Plugin name, ESLint severity values, WebSocket event names, virtual module IDs, `PLUGIN_OPTION_KEYS`. |
-| `packages/core/src/utils.ts` | `getOptions`, which turns user options into the fully-defaulted shape. |
+| Module                                 | Role                                                                                                                                                                                                                                                                                |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/core/src/index.ts`           | The Vite plugin object. Wires `apply`, `configResolved`, `configureServer`, `buildStart`, `resolveId`, `load`, `transformIndexHtml`, `transform`, `buildEnd` and `closeBundle`; owns the overlay handshake state and the worker instance.                                           |
+| `packages/core/src/linter.ts`          | The deep module. `createLinter(options, adapters, root)` returns `{ invalidate, lint, lintAll, remove }`; also exports `filterResults`, `buildOverlayPayload`, `OverlayManager` and `shouldIgnoreModule` for testing. Knows ESLint and the Vite plugin-context type; no Vite hooks. |
+| `packages/core/src/worker.ts`          | Worker adapter, around 60 lines. Queues `lint` messages one at a time, answers `flush` after the queue drains, and posts overlay payloads and errors to the main thread. It sends a repeated error object one time.                                                                 |
+| `packages/core/src/client/preamble.ts` | Builds the inline `<script>` that imports the runtime virtual module and calls `inject()`.                                                                                                                                                                                          |
+| `packages/core/src/client/runtime.ts`  | Browser half of the custom overlay. Standalone ESM, Shadow DOM, zero imports at runtime.                                                                                                                                                                                            |
+| `packages/core/src/types.ts`           | Public option types. JSDoc here is bilingual (English block, then Chinese) and is the source the docs mirror.                                                                                                                                                                       |
+| `packages/core/src/constants.ts`       | Plugin name, ESLint severity values, WebSocket event names, virtual module IDs, `PLUGIN_OPTION_KEYS`.                                                                                                                                                                               |
+| `packages/core/src/utils.ts`           | `getOptions`, which turns user options into the fully-defaulted shape, and `toRootFilterRegExps`, which builds the `transform` hook filter.                                                                                                                                         |
 
 ### Options share one namespace with ESLint
 
@@ -58,11 +58,11 @@ The plugin only lints in `serve` (`build` and `test` default to off), so `vite b
 
 `cache`, `cacheLocation` and `fix` are deliberately absent from `PLUGIN_OPTION_KEYS`: they are real ESLint options the plugin passes through.
 
-### Patterns resolve against `process.cwd()`
+### Patterns resolve against the Vite root
 
-`createFilter` in the linter and `Vite.withFilter` both resolve a relative pattern against `process.cwd()`. The two filters agree, so `index.ts` passes `include` and `exclude` to `withFilter` without change. ESLint resolves the patterns of a full-project scan from its own `cwd`, which defaults to `process.cwd()`.
+`index.ts` captures `config.root` in `configResolved` and passes it to `createLinter`. The linter resolves `include` and `exclude` against that root. It also uses the root as the ESLint default `cwd`. An explicit `cwd` still controls ESLint. A full-project scan resolves `include` against the Vite root before it calls ESLint.
 
-Do not change this base in a minor or patch release. A different base changes which files a user's patterns select.
+`toRootFilterRegExps` in `utils.ts` builds the `transform` hook filter. It makes the same RegExps that Vite's `createFilter` makes for the same patterns and root, so the two filters accept the same modules. Vite resolves a string pattern against `process.cwd()`, so do not pass the plain patterns. `configResolved` replaces the RegExps for the Vite root; Vite and Rolldown read the filter later. Keep the helper in step with `getMatcherString` in Vite's `createFilter`.
 
 The linter filters every result again before `outputFixes`, so an excluded file is neither reported nor rewritten.
 
@@ -100,7 +100,7 @@ A worker's stdout is a pipe, so picocolors disables color at module load. `getWo
 
 ### Two Biome findings are suppressed on purpose
 
-`client/runtime.ts` marks `this.userToggled` and `this.isOpen` with `biome-ignore lint/suspicious/noUnnecessaryConditions`. Biome 2.6 reads those class fields' `false` initializers as constants and calls the checks redundant; the fields are reassigned at runtime, so the guards are real. `index.ts` carries one more for `Vite.withFilter`, which only exists from Vite 6 on while the installed types always declare it.
+`client/runtime.ts` marks `this.userToggled` and `this.isOpen` with `biome-ignore lint/suspicious/noUnnecessaryConditions`. Biome 2.6 reads those class fields' `false` initializers as constants and calls the checks redundant; the fields are reassigned at runtime, so the guards are real.
 
 ## Conventions
 

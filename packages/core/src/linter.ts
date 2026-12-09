@@ -1,6 +1,7 @@
-import { createFilter, normalizePath } from "@rollup/pluginutils";
+import { resolve } from "node:path";
 import pico from "picocolors";
 import type * as Vite from "vite";
+import { createFilter, normalizePath } from "vite";
 import {
   COLOR_MAPPING,
   ESLINT_SEVERITY,
@@ -11,7 +12,6 @@ import type {
   ESLintConstructorOptions,
   ESLintFormatter,
   ESLintInstance,
-  ESLintLintResult,
   ESLintLintResults,
   ESLintOutputFixes,
   ESLintPluginOptions,
@@ -69,16 +69,25 @@ const getESLintConstructorOptions = (
   errorOnUnmatchedPattern: false,
 });
 
-const initializeESLint = async (options: ESLintPluginOptions) => {
+const initializeESLint = async (
+  options: ESLintPluginOptions,
+  root?: string,
+) => {
   const { eslintPath, formatter } = options;
   try {
     const _module = await import(eslintPath);
     const module = interopDefault(_module);
     const ESLintClass = module.loadESLint
       ? await module.loadESLint()
-      : module.ESLint || module.FlatESLint || module.LegacyESLint;
+      : module.ESLint;
+    const constructorOptions = getESLintConstructorOptions(options);
+    // ESLint finds its config file and resolves relative patterns from `cwd`.
+    // The plugin lints the Vite project, so default it to the Vite root.
+    if (root !== undefined && constructorOptions.cwd === undefined) {
+      constructorOptions.cwd = root;
+    }
     const eslintInstance = new ESLintClass(
-      getESLintConstructorOptions(options),
+      constructorOptions,
     ) as ESLintInstance;
     const loadedFormatter = await eslintInstance.loadFormatter(formatter);
     const outputFixes = ESLintClass.outputFixes.bind(
@@ -104,17 +113,12 @@ const isVirtualModule = (id: string) =>
 
 const getFilePath = (id: string) => normalizePath(id).split("?")[0];
 
-// ESLint 7 omits this field although the current peer types require it.
-const getSuppressedMessages = (
-  result: Pick<Partial<ESLintLintResult>, "suppressedMessages">,
-) => result.suppressedMessages ?? [];
-
 const removeESLintErrorResults = (results: ESLintLintResults) =>
   results.map((result) => {
     const filteredMessages = result.messages.filter(
       (message) => message.severity !== ESLINT_SEVERITY.ERROR,
     );
-    const filteredSuppressedMessages = getSuppressedMessages(result).filter(
+    const filteredSuppressedMessages = result.suppressedMessages.filter(
       (message) => message.severity !== ESLINT_SEVERITY.ERROR,
     );
     return {
@@ -132,7 +136,7 @@ const removeESLintWarningResults = (results: ESLintLintResults) =>
     const filteredMessages = result.messages.filter(
       (message) => message.severity !== ESLINT_SEVERITY.WARNING,
     );
-    const filteredSuppressedMessages = getSuppressedMessages(result).filter(
+    const filteredSuppressedMessages = result.suppressedMessages.filter(
       (message) => message.severity !== ESLINT_SEVERITY.WARNING,
     );
     return {
@@ -331,14 +335,25 @@ export interface LinterAdapters {
 export function createLinter(
   options: ESLintPluginOptions,
   adapters?: LinterAdapters,
+  root?: string,
 ): Linter {
-  const filter = createFilter(options.include, options.exclude);
+  const filter = createFilter(
+    options.include,
+    options.exclude,
+    root === undefined ? undefined : { resolve: root },
+  );
+  const projectFiles =
+    root !== undefined && options.cwd !== undefined
+      ? [options.include]
+          .flat()
+          .map((pattern) => normalizePath(resolve(root, pattern)))
+      : options.include;
   let eslintInstance: ESLintInstance;
   let formatter: ESLintFormatter;
   let outputFixes: ESLintOutputFixes;
 
   // Eager initialization: starts at construction, awaited before each lint.
-  const ready = initializeESLint(options).then((result) => {
+  const ready = initializeESLint(options, root).then((result) => {
     ({ eslintInstance, formatter, outputFixes } = result);
   });
   // Handle the rejection from the start. `ready` stays rejected for the lints
@@ -405,9 +420,9 @@ export function createLinter(
   let lintAllPromise: Promise<void> | undefined;
   const lintAll = (context?: Vite.Rolldown.PluginContext) => {
     if (options.lintDirtyOnly) {
-      return lintFiles(options.include, context, true);
+      return lintFiles(projectFiles, context, true);
     }
-    lintAllPromise ??= lintFiles(options.include, context, true);
+    lintAllPromise ??= lintFiles(projectFiles, context, true);
     return lintAllPromise;
   };
 
