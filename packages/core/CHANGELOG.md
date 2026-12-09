@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [6.0.0](https://github.com/ModyQyW/vite-plugin-eslint2/compare/v5.3.2...v6.0.0) (2026-12-09)
+
+### ⚠ BREAKING CHANGES
+
+* require Vite 8 and ESLint 10, ship ESM only
+
+### Features
+
+* require Vite 8 and ESLint 10, ship ESM only ([7ce811d](https://github.com/ModyQyW/vite-plugin-eslint2/commit/7ce811de8aafb0d179199d7b27a0e76d4c2d3a3d)) - by @ModyQyW
+
 ## [5.3.2](https://github.com/ModyQyW/vite-plugin-eslint2/compare/v5.3.1...v5.3.2) (2026-12-09)
 
 **Note:** Version bump only for package vite-plugin-eslint2
