@@ -328,7 +328,7 @@ describe("custom overlay", () => {
     });
     handlers.get(WS_RUNTIME_LOADED_EVENT)?.();
 
-    const file = path.join(root, "src/a.js");
+    const file = normalizePath(path.join(root, "src/a.js"));
     // Vite 8 wraps the hook in `withFilter`, so it can be an object.
     const { transform } = plugin;
     const runTransform =

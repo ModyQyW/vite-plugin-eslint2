@@ -133,7 +133,8 @@ describe("createLinter integration", () => {
     await linter.lint(normalizePath(path.join(dir, "src/a.js")));
 
     const output = emitted.join("\n");
-    expect(output).toContain("src/a.js");
+    // The formatter prints absolute paths with the native separator.
+    expect(normalizePath(output)).toContain("src/a.js");
     expect(output).not.toContain("generated");
     // A missing semicolon is fixable; `fix` must not rewrite the excluded file.
     expect(await readFile(path.join(dir, "src/generated/g.js"), "utf8")).toBe(
