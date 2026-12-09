@@ -176,19 +176,25 @@ describe("filterResults", () => {
 });
 
 describe("buildOverlayPayload", () => {
-  it("maps message severity from the post-filter textType", () => {
+  it("keeps the severity of each message in a mixed batch", () => {
     const results: ESLintLintResults = [
       makeResult({
         filePath: "/src/a.ts",
-        messages: [errorMsg],
+        messages: [errorMsg, warningMsg],
         errorCount: 1,
+        warningCount: 1,
       }),
     ];
-    const payload = buildOverlayPayload(results, "error");
-    expect(payload.results[0].messages[0].severity).toBe("error");
+    const payload = buildOverlayPayload(
+      results,
+      baseOptions as ESLintPluginOptions,
+    );
+    expect(
+      payload.results[0].messages.map((message) => message.severity),
+    ).toEqual(["error", "warning"]);
   });
 
-  it("reflects emitErrorAsWarning as 'warning' severity in the payload", () => {
+  it("maps emitErrorAsWarning to warning severity", () => {
     const results: ESLintLintResults = [
       makeResult({
         filePath: "/src/a.ts",
@@ -196,14 +202,26 @@ describe("buildOverlayPayload", () => {
         errorCount: 1,
       }),
     ];
-    // filterResults derives the post-filter textType; buildOverlayPayload honors it.
-    const { textType } = filterResults(results, {
+    const payload = buildOverlayPayload(results, {
       ...baseOptions,
       emitErrorAsWarning: true,
     } as ESLintPluginOptions);
-    const payload = buildOverlayPayload(results, textType);
-    expect(textType).toBe("warning");
     expect(payload.results[0].messages[0].severity).toBe("warning");
+  });
+
+  it("maps emitWarningAsError to error severity", () => {
+    const results: ESLintLintResults = [
+      makeResult({
+        filePath: "/src/a.ts",
+        messages: [warningMsg],
+        warningCount: 1,
+      }),
+    ];
+    const payload = buildOverlayPayload(results, {
+      ...baseOptions,
+      emitWarningAsError: true,
+    } as ESLintPluginOptions);
+    expect(payload.results[0].messages[0].severity).toBe("error");
   });
 
   it("preserves filePath, ruleId, message, line, column", () => {
@@ -222,7 +240,10 @@ describe("buildOverlayPayload", () => {
         errorCount: 1,
       }),
     ];
-    const payload = buildOverlayPayload(results, "error");
+    const payload = buildOverlayPayload(
+      results,
+      baseOptions as ESLintPluginOptions,
+    );
     const [firstResult] = payload.results;
     const [msg] = firstResult.messages;
     expect(msg).toMatchObject({
@@ -362,5 +383,55 @@ describe("OverlayManager", () => {
     });
     const snap = mgr.snapshot() as OverlayPayload;
     expect(snap.results).toHaveLength(1);
+  });
+
+  it("starts from an empty table on a full scan", () => {
+    const mgr = new OverlayManager();
+    const message = {
+      line: 1,
+      column: 1,
+      severity: "error" as const,
+      ruleId: "x",
+      message: "e",
+    };
+    mgr.upsert({
+      results: [
+        { filePath: "/src/a.ts", messages: [message] },
+        { filePath: "/src/b.ts", messages: [message] },
+      ],
+    });
+    // `/src/b.ts` is gone from disk, so a full scan does not report it.
+    const next = mgr.upsert(
+      { results: [{ filePath: "/src/a.ts", messages: [message] }] },
+      true,
+    );
+    expect(next?.results.map((result) => result.filePath)).toEqual([
+      "/src/a.ts",
+    ]);
+  });
+
+  it("drops a deleted file and a deleted directory", () => {
+    const mgr = new OverlayManager();
+    const message = {
+      line: 1,
+      column: 1,
+      severity: "error" as const,
+      ruleId: "x",
+      message: "e",
+    };
+    mgr.upsert({
+      results: [
+        { filePath: "/src/a.ts", messages: [message] },
+        { filePath: "/src/sub/b.ts", messages: [message] },
+        { filePath: "/other/c.ts", messages: [message] },
+      ],
+    });
+    expect(
+      mgr.remove("/src/sub")?.results.map((result) => result.filePath),
+    ).toEqual(["/src/a.ts", "/other/c.ts"]);
+    expect(
+      mgr.remove("/src/a.ts")?.results.map((result) => result.filePath),
+    ).toEqual(["/other/c.ts"]);
+    expect(mgr.remove("/other")).toBeUndefined();
   });
 });

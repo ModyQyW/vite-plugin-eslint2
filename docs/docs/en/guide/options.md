@@ -60,11 +60,15 @@ Run ESLint under the `build` command. See [Command Line Interface](https://vite.
 
 The files you want linted. You rarely need to change it, unless `include` and `exclude` overlap.
 
+Patterns resolve against `process.cwd()`. ESLint finds its config file and resolves relative patterns from `cwd`, which defaults to `process.cwd()`.
+
 How the value is used depends on which hooks run:
 
-- With the defaults, the plugin only calls [eslint.lintFiles](https://eslint.org/docs/latest/integrate/nodejs-api#-eslintlintfilespatterns) from the `transform` hook. The value goes through [createFilter](https://github.com/rollup/plugins/blob/master/packages/pluginutils/README.md#createfilter) to decide whether to lint and what to pass, so it has to satisfy [picomatch@2.3.1](https://github.com/micromatch/picomatch/tree/2.3.1).
-- With `lintOnStart` on, the plugin also calls it from `buildStart`. No filter there — the value is the argument — so it also has to satisfy [minimatch@3.1.2](https://github.com/isaacs/minimatch/tree/3.1.2).
-- With `lintDirtyOnly` off, the value is the argument for every call outside `buildStart`, so it needs [minimatch@3.1.2](https://github.com/isaacs/minimatch/tree/3.1.2) too.
+- The plugin selects modules with [Picomatch 4](https://github.com/micromatch/picomatch/tree/4.0.7).
+- Full-project scans pass the patterns to ESLint's [lintFiles](https://eslint.org/docs/latest/integrate/nodejs-api#-eslintlintfilespatterns), so the patterns must also work with your ESLint version.
+- In every mode, the plugin filters results before reporting or writing fixes.
+
+Do not start a pattern with `!`. `include` does not support a negated pattern. Put the file in `exclude` instead.
 
 ### `exclude`
 
@@ -75,9 +79,11 @@ The files you do not want linted. You rarely need to change it, unless `include`
 
 Virtual modules are always ignored, so you do not need to list them here.
 
-With the defaults, the same `transform` filter as `include` applies, so the value has to satisfy [picomatch@2.3.1](https://github.com/micromatch/picomatch/tree/2.3.1).
+Patterns resolve against `process.cwd()`.
 
-With `lintOnStart` on or `lintDirtyOnly` off, this value is not passed to ESLint; put the patterns into `include` instead. It still decides which modules get linted.
+Patterns use [Picomatch 4](https://github.com/micromatch/picomatch/tree/4.0.7) syntax.
+
+With `lintOnStart` on or `lintDirtyOnly` off, this value is not passed to ESLint; put the patterns into `include` instead. It still decides which results get reported and fixed.
 
 ### `eslintPath`
 
@@ -108,6 +114,8 @@ Lint in a [worker thread](https://nodejs.org/api/worker_threads.html#portpostmes
 
 Vite builds faster this way. The trade-off: no error overlay, and the build is not stopped even when the terminal shows errors.
 
+The build waits for the worker to finish its lint jobs before it stops the worker. The wait is limited to 120 s. After that, the plugin stops the worker and warns that results can be missing.
+
 [@nabla/vite-plugin-eslint](https://github.com/nabla/vite-plugin-eslint) and [vite-plugin-checker](https://github.com/fi3ework/vite-plugin-checker) work along the same lines. The former lints in a worker only. The latter shows errors and warnings in the browser.
 
 ### `customOverlay`
@@ -127,7 +135,11 @@ The custom overlay renders structured results instead. It also works with `lintI
 
 Only applies under `serve`. In `build` mode the native `context.error` blocking behaviour stays.
 
-Environments without a DOM entry (mini-programs, SSR, headless tests) never get the runtime injected: the plugin warns once and falls back to terminal output only.
+Environments without a DOM entry (mini-programs, SSR, headless tests) do not load the runtime. No overlay appears in these environments.
+
+If the server returns an HTML entry and the runtime does not ping within the grace window, the plugin warns one time. It then writes to the terminal only.
+
+The panel follows the current results. A file that no longer reports a problem leaves the panel. A deleted file also leaves the panel.
 
 ```js
 eslint({
@@ -199,7 +211,7 @@ Without a warm cache and with `lintInWorker` off, this makes the first Vite star
 
 Outside `buildStart`, lint only the files that changed and are not matched by `exclude`.
 
-When off, ESLint gets the `include` and `exclude` patterns themselves.
+When off, lint the entire project once per build. In dev, the first matching transform after a matching file changes scans again. Results that match `exclude` are dropped before fixes run.
 
 ### `emitError`
 

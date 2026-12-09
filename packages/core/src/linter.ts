@@ -11,6 +11,7 @@ import type {
   ESLintConstructorOptions,
   ESLintFormatter,
   ESLintInstance,
+  ESLintLintResult,
   ESLintLintResults,
   ESLintOutputFixes,
   ESLintPluginOptions,
@@ -25,20 +26,12 @@ import type {
 // lints and emit to the wrong module's PluginContext. Adapters pass `this` at call
 // time; the worker passes nothing and emits to stdout.
 export interface Linter {
+  invalidate: (id: string) => void;
   lint: (id: string, context?: Vite.Rolldown.PluginContext) => Promise<void>;
   lintAll: (context?: Vite.Rolldown.PluginContext) => Promise<void>;
+  /** Drop the overlay entry of a deleted file, or of a deleted directory. */
+  remove: (id: string) => void;
 }
-
-/**
- * How filtered results leave the linter. The default (`"context"`) preserves the
- * original behavior: `context.error/warn` (native overlay, blocking) when a context
- * exists, `console.log` otherwise (worker path).
- *
- * `"logger"` is for serve mode with the custom overlay: results go to Vite's logger
- * (terminal, non-blocking, no native overlay) and the structured payload reaches
- * `onOverlayPayload` so index.ts can push it over WebSocket.
- */
-export type EmitMode = "context" | "logger";
 
 /**
  * What the linter calls to write a formatted lint message. A callback, not an
@@ -59,9 +52,6 @@ export type OverlayPayloadSink = (payload: OverlayPayload | undefined) => void;
 
 // biome-ignore lint/suspicious/noExplicitAny: Work as expected.
 const interopDefault = (m: any) => m.default || m;
-
-const getFilter = (options: ESLintPluginOptions): Filter =>
-  createFilter(options.include, options.exclude);
 
 // Any key outside PLUGIN_OPTION_KEYS goes to the ESLint constructor. `cache` works
 // only because ESLint uses the same name for the same option.
@@ -114,12 +104,17 @@ const isVirtualModule = (id: string) =>
 
 const getFilePath = (id: string) => normalizePath(id).split("?")[0];
 
+// ESLint 7 omits this field although the current peer types require it.
+const getSuppressedMessages = (
+  result: Pick<Partial<ESLintLintResult>, "suppressedMessages">,
+) => result.suppressedMessages ?? [];
+
 const removeESLintErrorResults = (results: ESLintLintResults) =>
   results.map((result) => {
     const filteredMessages = result.messages.filter(
       (message) => message.severity !== ESLINT_SEVERITY.ERROR,
     );
-    const filteredSuppressedMessages = result.suppressedMessages.filter(
+    const filteredSuppressedMessages = getSuppressedMessages(result).filter(
       (message) => message.severity !== ESLINT_SEVERITY.ERROR,
     );
     return {
@@ -137,7 +132,7 @@ const removeESLintWarningResults = (results: ESLintLintResults) =>
     const filteredMessages = result.messages.filter(
       (message) => message.severity !== ESLINT_SEVERITY.WARNING,
     );
-    const filteredSuppressedMessages = result.suppressedMessages.filter(
+    const filteredSuppressedMessages = getSuppressedMessages(result).filter(
       (message) => message.severity !== ESLINT_SEVERITY.WARNING,
     );
     return {
@@ -243,27 +238,34 @@ const report = async (
 /**
  * Build a structured overlay payload from filtered results.
  *
- * Severity follows the post-filter textType, so `emitErrorAsWarning` and
- * `emitWarningAsError` show up in the overlay the same way they show up in the
- * terminal. Each result keeps only the fields the runtime renders.
+ * Each message keeps its own severity, mapped through `emitErrorAsWarning` and
+ * `emitWarningAsError` so the overlay matches the terminal. Each result keeps only
+ * the fields the runtime renders.
  *
  * Exported for testing.
  */
 export const buildOverlayPayload = (
   results: ESLintLintResults,
-  textType: TextType,
-): OverlayPayload => ({
-  results: results.map((result) => ({
-    filePath: result.filePath,
-    messages: result.messages.map((message) => ({
-      line: message.line,
-      column: message.column,
-      severity: textType === "error" ? "error" : "warning",
-      ruleId: message.ruleId,
-      message: message.message,
+  options: ESLintPluginOptions,
+): OverlayPayload => {
+  const errorSeverity = options.emitErrorAsWarning ? "warning" : "error";
+  const warningSeverity = options.emitWarningAsError ? "error" : "warning";
+  return {
+    results: results.map((result) => ({
+      filePath: result.filePath,
+      messages: result.messages.map((message) => ({
+        line: message.line,
+        column: message.column,
+        severity:
+          message.severity === ESLINT_SEVERITY.ERROR
+            ? errorSeverity
+            : warningSeverity,
+        ruleId: message.ruleId,
+        message: message.message,
+      })),
     })),
-  })),
-});
+  };
+};
 
 /**
  * Collects per-file overlay payloads so the panel shows every current problem in
@@ -274,12 +276,35 @@ export const buildOverlayPayload = (
 export class OverlayManager {
   private readonly files = new Map<string, OverlayPayload["results"][number]>();
 
-  upsert(payload: OverlayPayload): OverlayPayload | undefined {
+  /**
+   * Store the messages of this scan. A full scan starts from an empty table, so
+   * the entry of a file that is no longer on disk also goes away.
+   */
+  upsert(payload: OverlayPayload, full = false): OverlayPayload | undefined {
+    if (full) {
+      this.files.clear();
+    }
     for (const result of payload.results) {
+      const filePath = normalizePath(result.filePath);
       if (result.messages.length === 0) {
-        this.files.delete(result.filePath);
+        this.files.delete(filePath);
       } else {
-        this.files.set(result.filePath, result);
+        this.files.set(filePath, result);
+      }
+    }
+    return this.snapshot();
+  }
+
+  /**
+   * Drop the entry of a deleted file. A prefix match also drops every entry
+   * below a deleted directory.
+   */
+  remove(target: string): OverlayPayload | undefined {
+    const path = normalizePath(target);
+    const prefix = `${path}/`;
+    for (const key of this.files.keys()) {
+      if (key === path || key.startsWith(prefix)) {
+        this.files.delete(key);
       }
     }
     return this.snapshot();
@@ -295,6 +320,11 @@ export class OverlayManager {
 
 export interface LinterAdapters {
   emit?: EmitFn;
+  /**
+   * Sink for an ESLint start failure. Without it, the rejection stays unhandled
+   * until the first lint and can stop the process.
+   */
+  onError?: (error: unknown) => void;
   onOverlayPayload?: OverlayPayloadSink;
 }
 
@@ -302,7 +332,7 @@ export function createLinter(
   options: ESLintPluginOptions,
   adapters?: LinterAdapters,
 ): Linter {
-  const filter = getFilter(options);
+  const filter = createFilter(options.include, options.exclude);
   let eslintInstance: ESLintInstance;
   let formatter: ESLintFormatter;
   let outputFixes: ESLintOutputFixes;
@@ -310,6 +340,15 @@ export function createLinter(
   // Eager initialization: starts at construction, awaited before each lint.
   const ready = initializeESLint(options).then((result) => {
     ({ eslintInstance, formatter, outputFixes } = result);
+  });
+  // Handle the rejection from the start. `ready` stays rejected for the lints
+  // that await it, so the caller still gets the error.
+  ready.catch((error) => {
+    if (adapters?.onError) {
+      adapters.onError(error);
+    } else {
+      console.error(error);
+    }
   });
 
   const overlayManager = adapters?.onOverlayPayload
@@ -319,53 +358,81 @@ export function createLinter(
   const lintFiles = async (
     files: FilterPattern,
     context?: Vite.Rolldown.PluginContext,
+    full = false,
   ) => {
     await ready;
-    const lintResults = await eslintInstance.lintFiles(files);
-    // Do nothing if there are no results.
-    if (!lintResults || lintResults.length === 0) {
+    // `exclude` never reaches ESLint.
+    // Drop an excluded result before a fix runs: an excluded file must not be
+    // reported and must not be rewritten.
+    const lintResults = (await eslintInstance.lintFiles(files)).filter(
+      (result) => filter(result.filePath),
+    );
+    // A file scan with no result changes nothing. A full scan with no result
+    // continues, because it must clear the overlay table.
+    if (lintResults.length === 0 && !full) {
       return;
     }
-    // Fixes run on the raw, unfiltered results.
     if (options.fix) {
-      outputFixes(lintResults);
+      await outputFixes(lintResults);
     }
     const { results, textType } = filterResults(lintResults, options);
-    if (results.length === 0) {
-      // No problems left for these files; drop their overlay entries if tracking.
-      if (overlayManager && adapters?.onOverlayPayload) {
-        overlayManager.upsert({
-          results: lintResults.map((result) => ({
-            filePath: result.filePath,
-            messages: [],
-          })),
-        });
-        adapters.onOverlayPayload(overlayManager.snapshot());
-      }
-      return;
-    }
-    // Push structured payload to the overlay sink (serve+customOverlay / worker).
+    // Update the overlay for every file in this scan. A file that no longer
+    // reports must lose its old entry, even when another file still reports.
+    // A full scan replaces the table, so the entry of a deleted file goes away.
     if (overlayManager && adapters?.onOverlayPayload) {
-      const payload = overlayManager.upsert(
-        buildOverlayPayload(results, textType),
+      const visible = new Set(results.map((result) => result.filePath));
+      adapters.onOverlayPayload(
+        overlayManager.upsert(
+          {
+            results: [
+              ...buildOverlayPayload(results, options).results,
+              ...lintResults
+                .filter((result) => !visible.has(result.filePath))
+                .map((result) => ({ filePath: result.filePath, messages: [] })),
+            ],
+          },
+          full,
+        ),
       );
-      adapters.onOverlayPayload(payload);
+    }
+    // No problem left in these files: nothing to report.
+    if (results.length === 0) {
+      return;
     }
     return report(results, formatter, textType, context, adapters?.emit);
   };
 
+  let lintAllPromise: Promise<void> | undefined;
+  const lintAll = (context?: Vite.Rolldown.PluginContext) => {
+    if (options.lintDirtyOnly) {
+      return lintFiles(options.include, context, true);
+    }
+    lintAllPromise ??= lintFiles(options.include, context, true);
+    return lintAllPromise;
+  };
+
   return {
+    invalidate: (id) => {
+      if (filter(id)) {
+        lintAllPromise = undefined;
+      }
+    },
     lint: async (id, context) => {
       await ready;
       if (await shouldIgnoreModule(id, filter, eslintInstance)) {
         return;
       }
-      const filePath = getFilePath(id);
-      return lintFiles(
-        options.lintDirtyOnly ? filePath : options.include,
-        context,
-      );
+      if (options.lintDirtyOnly) {
+        return lintFiles(getFilePath(id), context);
+      }
+      return lintAll(context);
     },
-    lintAll: async (context) => lintFiles(options.include, context),
+    lintAll,
+    remove: (id) => {
+      if (!(overlayManager && adapters?.onOverlayPayload)) {
+        return;
+      }
+      adapters.onOverlayPayload(overlayManager.remove(id));
+    },
   };
 }

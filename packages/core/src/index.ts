@@ -7,7 +7,6 @@ import * as Vite from "vite";
 import { composePreambleCode } from "./client/preamble";
 import {
   PLUGIN_NAME,
-  RUNTIME_CLIENT_ENTRY_PATH,
   RUNTIME_CLIENT_RUNTIME_PATH,
   WS_OVERLAY_EVENT,
   WS_RUNTIME_LOADED_EVENT,
@@ -17,6 +16,8 @@ import type {
   CustomOverlayOptions,
   ESLintPluginUserOptions,
   OverlayPayload,
+  WorkerRequest,
+  WorkerResponse,
 } from "./types";
 import { getOptions } from "./utils";
 
@@ -55,17 +56,46 @@ const wrapVirtualPrefix = (id: string) => `\0${id}`;
 
 // Workers get a piped stdout, so picocolors and chalk see no TTY and turn color
 // off when they load. Forward the parent's color support: honor NO_COLOR and
-// FORCE_COLOR when the user set them, force color on only when the parent is a
-// TTY, and otherwise leave the env alone so the worker tracks the parent.
+// FORCE_COLOR when the user set them, and force color on when the parent is a TTY.
 const getWorkerEnv = () => {
-  if (process.env.NO_COLOR || process.env.FORCE_COLOR !== undefined) {
-    return { ...process.env };
-  }
-  if (process.stdout.isTTY) {
+  if (
+    !(process.env.NO_COLOR || process.env.FORCE_COLOR !== undefined) &&
+    process.stdout.isTTY
+  ) {
     return { ...process.env, FORCE_COLOR: "1" };
   }
   return { ...process.env };
 };
+
+// How long `buildEnd` waits for the worker to finish its lint queue. A lint or a
+// formatter that never settles must not stop the build from closing.
+const WORKER_FLUSH_TIMEOUT_MS = 120_000;
+
+// `buildEnd` must not stop the worker while it still runs lint jobs, or their
+// results are lost. Send a flush message, wait for the reply, then stop it.
+// Resolves `false` when the wait reaches `WORKER_FLUSH_TIMEOUT_MS`.
+// `Promise.withResolvers` needs Node 22; the published package still supports Node 18.
+const flushWorker = (target: Worker) =>
+  new Promise<boolean>((finish) => {
+    const settle = (flushed: boolean) => {
+      clearTimeout(timer);
+      target.off("message", onMessage);
+      target.off("error", onStop);
+      target.off("exit", onStop);
+      finish(flushed);
+    };
+    const onStop = () => settle(true);
+    const onMessage = (message: WorkerResponse) => {
+      if (message.type === "flushed") {
+        settle(true);
+      }
+    };
+    const timer = setTimeout(() => settle(false), WORKER_FLUSH_TIMEOUT_MS);
+    target.on("message", onMessage);
+    target.once("error", onStop);
+    target.once("exit", onStop);
+    target.postMessage({ type: "flush" } satisfies WorkerRequest);
+  });
 
 export default function ESLintPlugin(
   userOptions: ESLintPluginUserOptions = {},
@@ -73,7 +103,7 @@ export default function ESLintPlugin(
   const options = getOptions(userOptions);
   const customOverlayEnabled = options.customOverlay !== false;
 
-  let worker: Worker;
+  let worker: Worker | undefined;
   let linter: Linter;
   // Vite logger captured in configResolved; reused by the worker path's emit.
   let logger: Vite.Logger | undefined;
@@ -86,12 +116,39 @@ export default function ESLintPlugin(
 
   // Overlay handshake state, scoped per plugin instance.
   let runtimeLoaded = false;
+  // Set when an HTML entry is served. The degrade timer waits for it, because a
+  // browser that opens after `vite dev` starts is not a DOM-less environment.
+  let pageServed = false;
   let degraded = false;
   let warnedDegraded = false;
   // Buffered payload pushed before the runtime pinged; replayed on ping.
   let pendingPayload: OverlayPayload | undefined;
   // Timer for the lazy degrade decision; cleared once the runtime pings.
   let degradeTimer: ReturnType<typeof setTimeout> | undefined;
+
+  // No ping within the grace window after an HTML entry is served means the
+  // runtime cannot load (CSP, script error, DOM-less SSR). Warn once and stop
+  // pushing; a ping that arrives later resumes pushes.
+  const scheduleDegrade = () => {
+    if (runtimeLoaded || degraded || degradeTimer) {
+      return;
+    }
+    degradeTimer = setTimeout(() => {
+      degradeTimer = undefined;
+      if (runtimeLoaded) {
+        return;
+      }
+      degraded = true;
+      if (!warnedDegraded) {
+        warnedDegraded = true;
+        logger?.warn(
+          `[${PLUGIN_NAME}] custom overlay runtime did not load after index.html was served. ` +
+            "Check the browser console for a blocked or failed script. " +
+            "Falling back to terminal-only output. Set customOverlay: false to silence this.",
+        );
+      }
+    }, OVERLAY_DEGRADE_GRACE_MS);
+  };
 
   const pushOverlay = (
     server: Vite.ViteDevServer,
@@ -108,25 +165,18 @@ export default function ESLintPlugin(
       server.ws.send(WS_OVERLAY_EVENT, payload);
       return;
     }
-    // Runtime hasn't pinged yet. Schedule a one-shot degrade check: no ping within
-    // the grace window means a DOM-less environment, so warn once and stop pushing.
-    // A browser client loading inside the window clears the timer in the ping handler.
-    if (!degradeTimer) {
-      degradeTimer = setTimeout(() => {
-        degradeTimer = undefined;
-        if (runtimeLoaded || degraded) {
-          return;
-        }
-        degraded = true;
-        if (!warnedDegraded) {
-          warnedDegraded = true;
-          logger?.warn(
-            `[${PLUGIN_NAME}] custom overlay runtime did not load within the grace window. ` +
-              "This environment (e.g. mini-program, SSR without index.html) is not supported. " +
-              "Falling back to terminal-only output. Set customOverlay: false to silence this.",
-          );
-        }
-      }, OVERLAY_DEGRADE_GRACE_MS);
+    if (pageServed) {
+      scheduleDegrade();
+    }
+  };
+
+  // A payload can arrive before `configureServer` runs. Keep it until the
+  // runtime asks for it.
+  const routeOverlayPayload = (payload: OverlayPayload | undefined) => {
+    if (devServerRef) {
+      pushOverlay(devServerRef, payload);
+    } else {
+      pendingPayload = payload;
     }
   };
 
@@ -142,6 +192,19 @@ export default function ESLintPlugin(
       console.log("");
       console.log(formattedText);
     };
+
+  // ESLint start failures must reach the terminal even when no lint runs yet.
+  const reportError = (error: unknown) => {
+    const normalized =
+      error instanceof Error ? error : new Error(String(error));
+    if (logger) {
+      logger.error(`[${PLUGIN_NAME}] ${normalized.message}`, {
+        error: normalized,
+      });
+    } else {
+      console.error(`[${PLUGIN_NAME}] ${normalized.message}`, normalized);
+    }
+  };
 
   const plugin: Vite.Plugin = {
     name: PLUGIN_NAME,
@@ -163,12 +226,38 @@ export default function ESLintPlugin(
     },
     configureServer(server) {
       devServerRef = server;
+      // A deleted file must also leave the overlay, so the handler runs in both
+      // modes. Only the scan cache needs an invalidation.
+      server.watcher.on("all", (event, file) => {
+        const removed = event === "unlink" || event === "unlinkDir";
+        if (options.lintInWorker) {
+          if (removed) {
+            worker?.postMessage({
+              type: "remove",
+              id: file,
+            } satisfies WorkerRequest);
+          } else if (!options.lintDirtyOnly) {
+            worker?.postMessage({
+              type: "invalidate",
+              id: file,
+            } satisfies WorkerRequest);
+          }
+          return;
+        }
+        if (removed) {
+          linter?.remove(file);
+        } else if (!options.lintDirtyOnly) {
+          linter?.invalidate(file);
+        }
+      });
       if (!customOverlayEnabled) {
         return;
       }
       // Listen for the runtime-loaded ping; gate pushes on it.
       server.ws.on(WS_RUNTIME_LOADED_EVENT, () => {
         runtimeLoaded = true;
+        // A ping proves a browser exists; resume pushes after an early degrade.
+        degraded = false;
         if (degradeTimer) {
           clearTimeout(degradeTimer);
           degradeTimer = undefined;
@@ -190,20 +279,18 @@ export default function ESLintPlugin(
           workerData: { options },
           env: getWorkerEnv(),
         });
-        // Overlay payloads come back from the worker and go to the browser over
-        // WebSocket. The server reference is closed over from configureServer,
-        // which may not have run yet, so the payload is also stashed for replay.
-        if (customOverlayEnabled) {
-          worker.on(
-            "message",
-            (msg: { type: string; payload?: OverlayPayload }) => {
-              if (msg.type === "overlay-payload") {
-                devServerRef?.ws.send(WS_OVERLAY_EVENT, msg.payload);
-                pendingPayload = msg.payload;
-              }
-            },
-          );
-        }
+        worker.on("message", (message: WorkerResponse) => {
+          if (message.type === "error") {
+            reportError(new Error(message.message));
+            return;
+          }
+          // The runtime can load after this message. `routeOverlayPayload`
+          // keeps the payload and the degrade warning in one place.
+          if (message.type === "overlay-payload") {
+            routeOverlayPayload(message.payload);
+          }
+        });
+        worker.on("error", reportError);
         return;
       }
       // initialize linter
@@ -215,12 +302,9 @@ export default function ESLintPlugin(
       linter = createLinter(options, {
         emit: useCustomOverlayInServe ? makeEmit() : undefined,
         onOverlayPayload: useCustomOverlayInServe
-          ? (payload) => {
-              if (devServerRef) {
-                pushOverlay(devServerRef, payload);
-              }
-            }
+          ? routeOverlayPayload
           : undefined,
+        onError: reportError,
       });
       // lint on start if needed
       if (options.lintOnStart) {
@@ -229,24 +313,13 @@ export default function ESLintPlugin(
       }
     },
     resolveId(id) {
-      if (
-        id === RUNTIME_CLIENT_RUNTIME_PATH ||
-        id === RUNTIME_CLIENT_ENTRY_PATH
-      ) {
+      if (id === RUNTIME_CLIENT_RUNTIME_PATH) {
         return wrapVirtualPrefix(id);
       }
     },
     load(id) {
       if (id === wrapVirtualPrefix(RUNTIME_CLIENT_RUNTIME_PATH)) {
         return getRuntimeCode();
-      }
-      if (id === wrapVirtualPrefix(RUNTIME_CLIENT_ENTRY_PATH)) {
-        return composePreambleCode({
-          overlayConfig: options.customOverlay as
-            | false
-            | true
-            | CustomOverlayOptions,
-        });
       }
     },
     transformIndexHtml() {
@@ -258,6 +331,9 @@ export default function ESLintPlugin(
       if (resolvedCommand !== "serve") {
         return;
       }
+      // The runtime loads only after a page is served; start the degrade window here.
+      pageServed = true;
+      scheduleDegrade();
       return [
         {
           tag: "script",
@@ -274,21 +350,46 @@ export default function ESLintPlugin(
     async transform(_, id) {
       debug("==== transform hook ====");
       // worker
-      if (worker) {
-        return worker.postMessage(id);
+      if (options.lintInWorker) {
+        worker?.postMessage({ type: "lint", id } satisfies WorkerRequest);
+        return;
       }
       return await linter.lint(id, this);
     },
     async buildEnd() {
       debug("==== buildEnd hook ====");
-      if (worker) {
-        await worker.terminate();
+      const currentWorker = worker;
+      if (currentWorker) {
+        try {
+          if (
+            currentWorker.threadId !== -1 &&
+            !(await flushWorker(currentWorker))
+          ) {
+            logger?.warn(
+              `[${PLUGIN_NAME}] the lint worker did not finish within ${WORKER_FLUSH_TIMEOUT_MS / 1000} s. ` +
+                "The plugin stopped it. Some lint results can be missing.",
+            );
+          }
+        } finally {
+          await currentWorker.terminate();
+          worker = undefined;
+        }
+      }
+    },
+    closeBundle() {
+      // Stop the degrade timer when the server closes.
+      if (degradeTimer) {
+        clearTimeout(degradeTimer);
+        degradeTimer = undefined;
       }
     },
   };
 
-  // For compatibility
-  // biome-ignore lint/suspicious/noUnnecessaryConditions: `withFilter` only exists from Vite 6 on, but the installed types always declare it.
+  // With Rolldown, this filter keeps the transform hook in Rust. The hook calls
+  // into JavaScript only for a matching module. `withFilter` exists from Vite 6 on.
+  // Vite resolves relative patterns against `process.cwd()`. The linter filter
+  // uses the same base, so the two filters agree.
+  // biome-ignore lint/suspicious/noUnnecessaryConditions: the installed types always declare `withFilter`.
   if (Vite.withFilter) {
     return Vite.withFilter(plugin, {
       transform: {

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { normalizePath } from "@rollup/pluginutils";
@@ -109,5 +109,131 @@ describe("createLinter integration", () => {
     await linter.lint(normalizePath(path.join(dir, "other/b.js")));
 
     expect(emitted).toHaveLength(0);
+  });
+
+  it("drops excluded results and does not fix excluded files", async () => {
+    const dir = await makeProject({
+      "eslint.config.mjs":
+        "export default [{ rules: { 'no-unused-vars': 'error', semi: ['error', 'always'] } }];\n",
+      "src/a.js": "const unusedValue = 1;\n",
+      "src/generated/g.js": "const old = 1\nexport const g = 1\n",
+    });
+    const emitted: string[] = [];
+    const linter = createLinter(
+      getOptions({
+        cwd: dir,
+        exclude: [normalizePath(path.join(dir, "src/generated/**"))],
+        fix: true,
+        include: [normalizePath(path.join(dir, "src/**/*.js"))],
+        lintDirtyOnly: false,
+      }),
+      { emit: ({ formattedText }) => emitted.push(formattedText) },
+    );
+
+    await linter.lint(normalizePath(path.join(dir, "src/a.js")));
+
+    const output = emitted.join("\n");
+    expect(output).toContain("src/a.js");
+    expect(output).not.toContain("generated");
+    // A missing semicolon is fixable; `fix` must not rewrite the excluded file.
+    expect(await readFile(path.join(dir, "src/generated/g.js"), "utf8")).toBe(
+      "const old = 1\nexport const g = 1\n",
+    );
+  });
+
+  it("reuses a full-project scan until an included file changes", async () => {
+    const dir = await makeProject(baseProject);
+    const emitted: string[] = [];
+    const linter = createLinter(
+      getOptions({
+        cwd: dir,
+        include: [normalizePath(path.join(dir, "src/**/*.js"))],
+        lintDirtyOnly: false,
+      }),
+      { emit: ({ formattedText }) => emitted.push(formattedText) },
+    );
+
+    const id = normalizePath(path.join(dir, "src/a.js"));
+    await linter.lintAll();
+    await linter.lint(id);
+    await linter.lint(id);
+    expect(emitted).toEqual([expect.stringContaining("unusedValue")]);
+
+    await writeFile(id, "const changedValue = 1;\n");
+    linter.invalidate(id);
+    await linter.lint(id);
+    expect(emitted).toEqual([
+      expect.stringContaining("unusedValue"),
+      expect.stringContaining("changedValue"),
+    ]);
+  });
+
+  it("clears the overlay entry of a file that no longer reports", async () => {
+    const dir = await makeProject({
+      "eslint.config.mjs":
+        "export default [{ rules: { 'no-unused-vars': 'error' } }];\n",
+      "src/a.js": "const unusedA = 1;\n",
+      "src/b.js": "const unusedB = 1;\n",
+    });
+    const payloads: (OverlayPayload | undefined)[] = [];
+    const linter = createLinter(
+      getOptions({
+        cache: false,
+        cwd: dir,
+        include: [normalizePath(path.join(dir, "src/**/*.js"))],
+        lintDirtyOnly: false,
+      }),
+      { onOverlayPayload: (payload) => payloads.push(payload) },
+    );
+
+    await linter.lintAll();
+    expect(payloads.at(-1)?.results).toHaveLength(2);
+
+    const id = normalizePath(path.join(dir, "src/a.js"));
+    await writeFile(id, "export const a = 1;\n");
+    linter.invalidate(id);
+    await linter.lint(id);
+
+    expect(
+      payloads.at(-1)?.results.map((result) => path.basename(result.filePath)),
+    ).toEqual(["b.js"]);
+  });
+
+  it("drops the overlay entry of a deleted file on a full scan", async () => {
+    const dir = await makeProject({
+      "eslint.config.mjs":
+        "export default [{ rules: { 'no-unused-vars': 'error' } }];\n",
+      "src/a.js": "const unusedA = 1;\n",
+      "src/b.js": "const unusedB = 1;\n",
+    });
+    const payloads: (OverlayPayload | undefined)[] = [];
+    const linter = createLinter(
+      getOptions({
+        cache: false,
+        cwd: dir,
+        include: [normalizePath(path.join(dir, "src/**/*.js"))],
+        lintDirtyOnly: false,
+      }),
+      { onOverlayPayload: (payload) => payloads.push(payload) },
+    );
+
+    await linter.lintAll();
+    expect(payloads.at(-1)?.results).toHaveLength(2);
+
+    const id = normalizePath(path.join(dir, "src/b.js"));
+    await rm(id);
+    linter.invalidate(id);
+    await linter.lintAll();
+
+    expect(
+      payloads.at(-1)?.results.map((result) => path.basename(result.filePath)),
+    ).toEqual(["a.js"]);
+
+    // A full scan with no result clears the table.
+    const lastId = normalizePath(path.join(dir, "src/a.js"));
+    await rm(lastId);
+    linter.invalidate(lastId);
+    await linter.lintAll();
+    expect(payloads.at(-1)).toBeUndefined();
   });
 });

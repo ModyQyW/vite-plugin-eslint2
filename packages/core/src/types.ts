@@ -28,7 +28,9 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    *
    * The custom overlay renders structured results instead. It also works with `lintInWorker`, which the native overlay does not.
    *
-   * Environments without a DOM entry (mini-programs, SSR, headless tests) never get the runtime injected: the plugin warns once and falls back to terminal output only.
+   * Environments without a DOM entry (mini-programs, SSR, headless tests) do not load the runtime. No overlay appears in these environments. If the server returns an HTML entry and the runtime does not ping within the grace window, the plugin warns one time. It then writes to the terminal only.
+   *
+   * The panel follows the current results. A file that no longer reports a problem leaves the panel. A deleted file also leaves the panel.
    *
    * - `false`: keep Vite's native overlay. No overlay in worker mode.
    * - `true`: custom overlay, default styling.
@@ -42,7 +44,9 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    *
    * 自定义遮罩渲染结构化结果。它还能配合 `lintInWorker` 使用，原生遮罩做不到。
    *
-   * 没有 DOM 入口的环境（小程序、SSR、无头测试）拿不到注入的运行时，插件警告一次，之后只往终端输出。
+   * 没有 DOM 入口的环境（小程序、SSR、无头测试）不会加载运行时，也就没有遮罩层。如果服务端返回了 HTML 入口，但运行时在宽限期内没有 ping，插件会警告一次，然后只往终端输出。
+   *
+   * 面板跟随当前结果。文件不再报告问题后，面板会移除该文件。文件被删除后，面板也会移除它。
    *
    * - `false`：保留 Vite 原生遮罩。worker 模式下没有遮罩。
    * - `true`：自定义遮罩，默认样式。
@@ -118,17 +122,21 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    *
    * Virtual modules are always ignored, so you do not need to list them here.
    *
-   * With the defaults, the `transform` filter built from `include` and `exclude` applies, so the value has to satisfy [picomatch@2.3.1](https://github.com/micromatch/picomatch/tree/2.3.1).
+   * Patterns resolve against `process.cwd()`.
    *
-   * With `lintOnStart` on or `lintDirtyOnly` off, the value is not passed to ESLint; put the patterns into `include` instead. It still decides which modules get linted.
+   * Patterns use [Picomatch 4](https://github.com/micromatch/picomatch/tree/4.0.7) syntax.
+   *
+   * With `lintOnStart` on or `lintDirtyOnly` off, the value is not passed to ESLint; put the patterns into `include` instead. It still decides which results get reported and fixed.
    *
    * 不要校验的文件。除非 `include` 和 `exclude` 的范围有重合，一般不用改。
    *
    * 虚拟模块一律忽略，这里不用管。
    *
-   * 用默认配置时，走的是由 `include` 和 `exclude` 生成的 `transform` 过滤器，所以值得满足 [picomatch@2.3.1](https://github.com/micromatch/picomatch/tree/2.3.1) 的要求。
+   * 模式按 `process.cwd()` 解析。
    *
-   * 打开 `lintOnStart` 或关掉 `lintDirtyOnly` 后，这个值不会传给 ESLint，把模式写进 `include` 里。它照样决定哪些模块会被校验。
+   * 模式使用 [Picomatch 4](https://github.com/micromatch/picomatch/tree/4.0.7) 语法。
+   *
+   * 打开 `lintOnStart` 或关掉 `lintDirtyOnly` 后，这个值不会传给 ESLint，把模式写进 `include` 里。它照样决定哪些结果会上报、会被修复。
    */
   exclude: FilterPattern;
   /**
@@ -142,29 +150,37 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
   /**
    * The files you want linted. You rarely need to change it, unless `include` and `exclude` overlap.
    *
+   * Patterns resolve against `process.cwd()`. ESLint finds its config file and resolves relative patterns from `cwd`, which defaults to `process.cwd()`.
+   *
    * How the value is used depends on which hooks run:
    *
-   * - With the defaults, the plugin only calls [eslint.lintFiles](https://eslint.org/docs/latest/integrate/nodejs-api#-eslintlintfilespatterns) from the `transform` hook. The value goes through [createFilter](https://github.com/rollup/plugins/blob/master/packages/pluginutils/README.md#createfilter) to decide whether to lint and what to pass, so it has to satisfy [picomatch@2.3.1](https://github.com/micromatch/picomatch/tree/2.3.1).
-   * - With `lintOnStart` on, the plugin also calls it from `buildStart`. No filter there - the value is the argument - so it also has to satisfy [minimatch@3.1.2](https://github.com/isaacs/minimatch/tree/3.1.2).
-   * - With `lintDirtyOnly` off, the value is the argument for every call outside `buildStart`, so it needs [minimatch@3.1.2](https://github.com/isaacs/minimatch/tree/3.1.2) too.
+   * - The plugin selects modules with [Picomatch 4](https://github.com/micromatch/picomatch/tree/4.0.7).
+   * - Full-project scans pass the patterns to ESLint's [lintFiles](https://eslint.org/docs/latest/integrate/nodejs-api#-eslintlintfilespatterns), so the patterns must also work with your ESLint version.
+   * - In every mode, the plugin filters results before reporting or writing fixes.
+   *
+   * Do not start a pattern with `!`. Negated patterns are not supported here; use `exclude`.
    *
    * 要校验的文件。除非 `include` 和 `exclude` 的范围有重合，一般不用改。
    *
+   * 模式按 `process.cwd()` 解析。ESLint 从 `cwd` 查找配置文件、解析相对模式，`cwd` 默认就是 `process.cwd()`。
+   *
    * 这个值怎么用，取决于哪个钩子在跑：
    *
-   * - 用默认配置时，插件只在 `transform` 里调用 [eslint.lintFiles](https://eslint.org/docs/latest/integrate/nodejs-api#-eslintlintfilespatterns)。值会先过一遍 [createFilter](https://github.com/rollup/plugins/blob/master/packages/pluginutils/README.md#createfilter)，决定要不要校验、传什么参数，所以它得满足 [picomatch@2.3.1](https://github.com/micromatch/picomatch/tree/2.3.1) 的要求。
-   * - 打开 `lintOnStart` 后，插件还会在 `buildStart` 里调用。这时不过滤，值直接当参数用，所以它还得满足 [minimatch@3.1.2](https://github.com/isaacs/minimatch/tree/3.1.2) 的要求。
-   * - 关掉 `lintDirtyOnly` 后，`buildStart` 之外的每次调用都拿这个值当参数，同样需要满足 [minimatch@3.1.2](https://github.com/isaacs/minimatch/tree/3.1.2)。
+   * - 插件用 [Picomatch 4](https://github.com/micromatch/picomatch/tree/4.0.7) 筛选模块。
+   * - 全项目扫描把模式交给 ESLint 的 [lintFiles](https://eslint.org/docs/latest/integrate/nodejs-api#-eslintlintfilespatterns)，因此模式也必须兼容你使用的 ESLint 版本。
+   * - 无论哪种模式，插件都会在上报或写入修复前过滤结果。
+   *
+   * 不要在模式开头使用 `!`。这里不支持否定模式，请改用 `exclude`。
    */
   include: FilterPattern;
   /**
    * Outside `buildStart`, lint only the files that changed and are not matched by `exclude`.
    *
-   * When off, ESLint gets the `include` and `exclude` patterns themselves.
+   * When off, lint the entire project once per build. In dev, the first matching transform after a matching file changes scans again. Results that match `exclude` are dropped before fixes run.
    *
    * `buildStart` 之外，只校验改过、且没有被 `exclude` 匹配到的文件。
    *
-   * 关掉后，直接把 `include` 和 `exclude` 的模式交给 ESLint。
+   * 关掉后，每次构建只扫描一次全项目。开发模式下，匹配的文件变化后，第一次匹配的 transform 会重新扫描。匹配 `exclude` 的结果会在应用修复前丢弃。
    *
    * @default true
    */
@@ -174,11 +190,15 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    *
    * Vite builds faster this way. The trade-off: no error overlay, and the build is not stopped even when the terminal shows errors.
    *
+   * The build waits for the worker to finish its lint jobs before it stops the worker. The wait is limited to 120 s. After that, the plugin stops the worker and warns that results can be missing.
+   *
    * [@nabla/vite-plugin-eslint](https://github.com/nabla/vite-plugin-eslint) and [vite-plugin-checker](https://github.com/fi3ework/vite-plugin-checker) work along the same lines. The former lints in a worker only. The latter shows errors and warnings in the browser.
    *
    * 在 [worker](https://nodejs.org/api/worker_threads.html#portpostmessagevalue-transferlist) 里校验。
    *
    * 这样 Vite 构建更快，代价是没有错误遮罩，终端里报错时构建也不会停。
+   *
+   * 构建收尾时会等 worker 跑完手头的校验任务再停掉它，最多等 120 秒。超过这个时间，插件会停掉 worker，并警告说可能有结果缺失。
    *
    * [@nabla/vite-plugin-eslint](https://github.com/nabla/vite-plugin-eslint) 和 [vite-plugin-checker](https://github.com/fi3ework/vite-plugin-checker) 是同样的思路。前者只能在 worker 里校验。后者能把错误和警告显示在浏览器里。
    *
@@ -284,6 +304,15 @@ export interface OverlayPayload {
     }>;
   }>;
 }
+
+export type WorkerRequest =
+  | { type: "flush" }
+  | { type: "invalidate" | "lint" | "remove"; id: string };
+
+export type WorkerResponse =
+  | { type: "error"; message: string }
+  | { type: "flushed" }
+  | { type: "overlay-payload"; payload: OverlayPayload | undefined };
 
 export type ESLintInstance = ESLint.ESLint;
 export type ESLintConstructorOptions = ESLint.ESLint.Options;

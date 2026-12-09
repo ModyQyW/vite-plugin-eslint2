@@ -1,0 +1,342 @@
+import { execFileSync } from "node:child_process";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { normalizePath } from "@rollup/pluginutils";
+import { build, createLogger, createServer } from "vite";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { WS_OVERLAY_EVENT, WS_RUNTIME_LOADED_EVENT } from "./constants";
+import type ESLintPluginFactory from "./index";
+
+// The worker path loads `worker.mjs` from next to the built entry, so these tests
+// run the built package. `beforeAll` rebuilds it to keep dist in step with src.
+const coreRoot = path.resolve(import.meta.dirname, "..");
+const distEntry = path.join(coreRoot, "dist", "index.mjs");
+
+let ESLintPlugin: typeof ESLintPluginFactory;
+const createdDirs: string[] = [];
+
+beforeAll(async () => {
+  execFileSync("pnpm", ["exec", "tsdown"], {
+    cwd: coreRoot,
+    shell: process.platform === "win32",
+    stdio: "ignore",
+  });
+  // Built here, so a static import cannot work.
+  const module = (await import(pathToFileURL(distEntry).href)) as {
+    default: typeof ESLintPluginFactory;
+  };
+  ESLintPlugin = module.default;
+}, 120_000);
+
+// These hooks are plain functions here. The test calls them in a chosen order
+// and checks the result, without a full Vite server.
+interface CallablePlugin {
+  buildStart?: () => Promise<void>;
+  closeBundle?: () => void;
+  configResolved?: (config: unknown) => void;
+  configureServer?: (server: unknown) => void;
+  transform?:
+    | ((code: unknown, id: string) => Promise<void>)
+    | { handler: (code: unknown, id: string) => Promise<void> };
+  transformIndexHtml?: () => unknown;
+}
+
+const makeProject = async (files: Record<string, string>) => {
+  // Vite module ids use the real path. On macOS `tmpdir()` is a symlink under `/var`.
+  const dir = await mkdtemp(
+    path.join(await realpath(tmpdir()), "vite-plugin-eslint2-index-"),
+  );
+  createdDirs.push(dir);
+  await Promise.all(
+    Object.entries(files).map(async ([name, content]) => {
+      const filePath = path.join(dir, name);
+      await mkdir(path.dirname(filePath), { recursive: true });
+      await writeFile(filePath, content);
+    }),
+  );
+  return dir;
+};
+
+// Relative patterns resolve against `process.cwd()`, which is the repo here.
+// An absolute pattern selects the files of the temp project.
+const srcPattern = (root: string) =>
+  normalizePath(path.join(root, "src/**/*.js"));
+
+afterEach(async () => {
+  await Promise.all(
+    createdDirs.map((dir) => rm(dir, { force: true, recursive: true })),
+  );
+  createdDirs.length = 0;
+});
+
+describe("worker lifecycle", () => {
+  it("flushes one full-project scan per watch build", async ({
+    onTestFinished,
+  }) => {
+    const root = await makeProject({
+      "eslint.config.mjs":
+        "export default [{ rules: { 'no-unused-vars': 'error' } }];\n",
+      "formatter.mjs": [
+        'import { appendFileSync } from "node:fs";',
+        "export default (results) => {",
+        '  appendFileSync(new URL("./lint.log", import.meta.url), JSON.stringify(results.flatMap((result) => result.messages.map((message) => message.message))) + "\\n");',
+        '  return "";',
+        "};",
+      ].join("\n"),
+      "src/a.js": 'import "./b.js";\nconst first = 1;\n',
+      "src/b.js": "const second = 1;\n",
+    });
+    const entry = path.join(root, "src/a.js");
+    const capture = path.join(root, "lint.log");
+    const watcher = await build({
+      build: { rolldownOptions: { input: entry }, watch: {} },
+      configFile: false,
+      logLevel: "silent",
+      plugins: [
+        ESLintPlugin({
+          build: true,
+          cache: false,
+          cwd: root,
+          formatter: path.join(root, "formatter.mjs"),
+          include: srcPattern(root),
+          lintDirtyOnly: false,
+          lintInWorker: true,
+          test: true,
+        }),
+      ],
+      root,
+    });
+    if (!("on" in watcher)) {
+      throw new Error("Vite did not start build watch mode");
+    }
+    onTestFinished(() => watcher.close());
+
+    const nextBuild = () => {
+      const { promise, resolve, reject } = Promise.withResolvers<void>();
+      watcher.on("event", function onEvent(event) {
+        if (event.code === "BUNDLE_END" || event.code === "ERROR") {
+          watcher.off("event", onEvent);
+          if (event.code === "ERROR") {
+            reject(event.error);
+          } else {
+            resolve();
+          }
+        }
+      });
+      return promise;
+    };
+
+    await nextBuild();
+    const firstBuild = (await readFile(capture, "utf8")).trim().split("\n");
+    expect(firstBuild).toEqual([expect.stringContaining("'first'")]);
+    expect(firstBuild[0]).toContain("'second'");
+
+    const rebuilt = nextBuild();
+    await writeFile(entry, 'import "./b.js";\nconst third = 1;\n');
+    await rebuilt;
+    expect((await readFile(capture, "utf8")).trim().split("\n")).toEqual([
+      ...firstBuild,
+      expect.stringContaining("'third'"),
+    ]);
+  });
+
+  it("reports a worker ESLint start failure through the logger", async () => {
+    const dir = await makeProject({
+      "src/a.js": 'import "./b.js";\nconst unusedA = 1;\n',
+      "src/b.js": "const unusedB = 1;\n",
+    });
+    const logger = createLogger("silent");
+    const errors = vi.spyOn(logger, "error");
+    await build({
+      build: {
+        rolldownOptions: { input: path.join(dir, "src/a.js") },
+        write: false,
+      },
+      configFile: false,
+      customLogger: logger,
+      plugins: [
+        ESLintPlugin({
+          build: true,
+          eslintPath: path.join(dir, "missing-eslint.mjs"),
+          include: srcPattern(dir),
+          lintInWorker: true,
+          test: true,
+        }),
+      ],
+      root: dir,
+    });
+
+    // The start failure rejects every lint with the same error. Report it once.
+    const startFailures = errors.mock.calls.filter(([message]) =>
+      String(message).includes("Failed to initialize ESLint"),
+    );
+    expect(startFailures).toHaveLength(1);
+  });
+});
+
+describe("main thread", () => {
+  it("reports an ESLint start failure before the first lint", async ({
+    onTestFinished,
+  }) => {
+    const dir = await makeProject({ "src/a.js": "export const a = 1;\n" });
+    const logger = createLogger("silent");
+    const errors = vi.spyOn(logger, "error");
+    const server = await createServer({
+      configFile: false,
+      customLogger: logger,
+      plugins: [
+        ESLintPlugin({
+          eslintPath: path.join(dir, "missing-eslint.mjs"),
+          test: true,
+        }),
+      ],
+      root: dir,
+      server: { middlewareMode: true, ws: false },
+    });
+    onTestFinished(() => server.close());
+
+    await vi.waitFor(() => {
+      expect(errors).toHaveBeenCalledWith(
+        expect.stringContaining("Failed to initialize ESLint"),
+        expect.anything(),
+      );
+    });
+  });
+});
+
+describe("custom overlay", () => {
+  it("keeps a payload that arrives before the dev server", async () => {
+    const root = await makeProject({
+      "eslint.config.mjs":
+        "export default [{ rules: { 'no-unused-vars': 'error' } }];\n",
+      "formatter.mjs": 'export default () => "";\n',
+      "src/a.js": "const unusedValue = 1;\n",
+    });
+    const plugin = ESLintPlugin({
+      cache: false,
+      customOverlay: true,
+      cwd: root,
+      formatter: path.join(root, "formatter.mjs"),
+      include: srcPattern(root),
+      lintOnStart: true,
+      test: true,
+    }) as unknown as CallablePlugin;
+    plugin.configResolved?.({
+      command: "serve",
+      logger: createLogger("silent"),
+      root,
+    });
+
+    // A lint can finish before `configureServer` runs.
+    await plugin.buildStart?.();
+
+    const sent: { event: string; payload: unknown }[] = [];
+    const handlers = new Map<string, () => void>();
+    plugin.configureServer?.({
+      watcher: { on: () => undefined },
+      ws: {
+        on: (event: string, handler: () => void) => {
+          handlers.set(event, handler);
+        },
+        send: (event: string, payload: unknown) => {
+          sent.push({ event, payload });
+        },
+      },
+    });
+
+    handlers.get(WS_RUNTIME_LOADED_EVENT)?.();
+
+    expect(sent).toEqual([
+      {
+        event: WS_OVERLAY_EVENT,
+        payload: {
+          results: [expect.objectContaining({ filePath: expect.any(String) })],
+        },
+      },
+    ]);
+  });
+
+  it("stops the degrade warning when the server closes early", () => {
+    vi.useFakeTimers();
+    try {
+      const warn = vi.fn();
+      const plugin = ESLintPlugin({
+        customOverlay: true,
+        test: true,
+      }) as unknown as CallablePlugin;
+      plugin.configResolved?.({
+        command: "serve",
+        logger: { warn },
+        root: "/tmp",
+      });
+      plugin.transformIndexHtml?.();
+      plugin.closeBundle?.();
+      vi.advanceTimersByTime(3000);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops the overlay entry of a deleted file", async () => {
+    const root = await makeProject({
+      "eslint.config.mjs":
+        "export default [{ rules: { 'no-unused-vars': 'error' } }];\n",
+      "formatter.mjs": 'export default () => "";\n',
+      "src/a.js": "const unusedValue = 1;\n",
+    });
+    const plugin = ESLintPlugin({
+      cache: false,
+      customOverlay: true,
+      cwd: root,
+      formatter: path.join(root, "formatter.mjs"),
+      include: srcPattern(root),
+      test: true,
+    }) as unknown as CallablePlugin;
+    plugin.configResolved?.({
+      command: "serve",
+      logger: createLogger("silent"),
+      root,
+    });
+    await plugin.buildStart?.();
+
+    const sent: { event: string; payload: unknown }[] = [];
+    const handlers = new Map<string, (...args: unknown[]) => void>();
+    plugin.configureServer?.({
+      watcher: {
+        on: (event: string, handler: (...args: unknown[]) => void) => {
+          handlers.set(`watcher:${event}`, handler);
+        },
+      },
+      ws: {
+        on: (event: string, handler: (...args: unknown[]) => void) => {
+          handlers.set(event, handler);
+        },
+        send: (event: string, payload: unknown) => {
+          sent.push({ event, payload });
+        },
+      },
+    });
+    handlers.get(WS_RUNTIME_LOADED_EVENT)?.();
+
+    const file = path.join(root, "src/a.js");
+    // Vite 8 wraps the hook in `withFilter`, so it can be an object.
+    const { transform } = plugin;
+    const runTransform =
+      typeof transform === "function" ? transform : transform?.handler;
+    await runTransform?.("", file);
+    expect(sent.at(-1)?.payload).toBeDefined();
+
+    handlers.get("watcher:all")?.("unlink", file);
+    expect(sent.at(-1)?.payload).toBeUndefined();
+  });
+});

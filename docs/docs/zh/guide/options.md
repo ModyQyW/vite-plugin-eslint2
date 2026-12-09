@@ -60,11 +60,15 @@
 
 要校验的文件。除非 `include` 和 `exclude` 的范围有重合，一般不用改。
 
+模式按 `process.cwd()` 解析。ESLint 从 `cwd` 查找配置文件、解析相对模式，`cwd` 默认就是 `process.cwd()`。
+
 这个值怎么用，取决于哪个钩子在跑：
 
-- 用默认配置时，插件只在 `transform` 里调用 [eslint.lintFiles](https://eslint.org/docs/latest/integrate/nodejs-api#-eslintlintfilespatterns)。值会先过一遍 [createFilter](https://github.com/rollup/plugins/blob/master/packages/pluginutils/README.md#createfilter)，决定要不要校验、传什么参数，所以它得满足 [picomatch@2.3.1](https://github.com/micromatch/picomatch/tree/2.3.1) 的要求。
-- 打开 `lintOnStart` 后，插件还会在 `buildStart` 里调用。这时不过滤，值直接当参数用，所以它还得满足 [minimatch@3.1.2](https://github.com/isaacs/minimatch/tree/3.1.2) 的要求。
-- 关掉 `lintDirtyOnly` 后，`buildStart` 之外的每次调用都拿这个值当参数，同样需要满足 [minimatch@3.1.2](https://github.com/isaacs/minimatch/tree/3.1.2)。
+- 插件用 [Picomatch 4](https://github.com/micromatch/picomatch/tree/4.0.7) 筛选模块。
+- 全项目扫描把模式交给 ESLint 的 [lintFiles](https://eslint.org/docs/latest/integrate/nodejs-api#-eslintlintfilespatterns)，因此模式也必须兼容你使用的 ESLint 版本。
+- 无论哪种模式，插件都会在上报或写入修复前过滤结果。
+
+不要在模式开头使用 `!`。`include` 不支持否定模式。要排除文件，请写进 `exclude`。
 
 ### `exclude`
 
@@ -75,9 +79,11 @@
 
 虚拟模块一律忽略，这里不用管。
 
-用默认配置时，走的是和 `include` 同一个 `transform` 过滤器，所以值得满足 [picomatch@2.3.1](https://github.com/micromatch/picomatch/tree/2.3.1) 的要求。
+模式按 `process.cwd()` 解析。
 
-打开 `lintOnStart` 或关掉 `lintDirtyOnly` 后，这个值不会传给 ESLint，把模式写进 `include` 里。它照样决定哪些模块会被校验。
+模式使用 [Picomatch 4](https://github.com/micromatch/picomatch/tree/4.0.7) 语法。
+
+打开 `lintOnStart` 或关掉 `lintDirtyOnly` 后，这个值不会传给 ESLint，把模式写进 `include` 里。它照样决定哪些结果会上报、会被修复。
 
 ### `eslintPath`
 
@@ -108,6 +114,8 @@ ESLint v10.0.0 起只认平面配置，不再提供 `'eslint/use-at-your-own-ris
 
 这样 Vite 构建更快，代价是没有错误遮罩，终端里报错时构建也不会停。
 
+构建收尾时会等 worker 跑完手头的校验任务再停掉它，最多等 120 秒。超过这个时间，插件会停掉 worker，并警告说可能有结果缺失。
+
 [@nabla/vite-plugin-eslint](https://github.com/nabla/vite-plugin-eslint) 和 [vite-plugin-checker](https://github.com/fi3ework/vite-plugin-checker) 是同样的思路。前者只能在 worker 里校验。后者能把错误和警告显示在浏览器里。
 
 ### `customOverlay`
@@ -127,7 +135,11 @@ ESLint v10.0.0 起只认平面配置，不再提供 `'eslint/use-at-your-own-ris
 
 只在 `serve` 下生效。`build` 模式里仍然是原生 `context.error` 的阻塞行为。
 
-没有 DOM 入口的环境（小程序、SSR、无头测试）拿不到注入的运行时，插件警告一次，之后只往终端输出。
+没有 DOM 入口的环境（小程序、SSR、无头测试）不会加载运行时，也就没有遮罩层。
+
+如果服务端返回了 HTML 入口，但运行时在宽限期内没有 ping，插件会警告一次，然后只往终端输出。
+
+面板跟随当前结果。文件不再报告问题后，面板会移除该文件。文件被删除后，面板也会移除它。
 
 ```js
 eslint({
@@ -199,7 +211,7 @@ eslint({
 
 `buildStart` 之外，只校验改过、且没有被 `exclude` 匹配到的文件。
 
-关掉后，直接把 `include` 和 `exclude` 的模式交给 ESLint。
+关掉后，每次构建只扫描一次全项目。开发模式下，匹配的文件变化后，第一次匹配的 transform 会重新扫描。匹配 `exclude` 的结果会在应用修复前丢弃。
 
 ### `emitError`
 

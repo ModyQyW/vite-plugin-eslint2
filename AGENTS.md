@@ -38,9 +38,9 @@ The plugin only lints in `serve` (`build` and `test` default to off), so `vite b
 
 | Module | Role |
 | --- | --- |
-| `packages/core/src/index.ts` | The Vite plugin object. Wires `apply`, `configResolved`, `configureServer`, `buildStart`, `resolveId`, `load`, `transformIndexHtml`, `transform`, `buildEnd`; owns the overlay handshake state and the worker instance. |
-| `packages/core/src/linter.ts` | The deep module. `createLinter(options, adapters)` returns `{ lint, lintAll }`; also exports `filterResults`, `buildOverlayPayload`, `OverlayManager` and `shouldIgnoreModule` for testing. Knows ESLint and the Vite plugin-context type; no Vite hooks. |
-| `packages/core/src/worker.ts` | Worker adapter, under 40 lines. Forwards `parentPort` messages to `linter.lint(id)` and overlay payloads back to the main thread. |
+| `packages/core/src/index.ts` | The Vite plugin object. Wires `apply`, `configResolved`, `configureServer`, `buildStart`, `resolveId`, `load`, `transformIndexHtml`, `transform`, `buildEnd` and `closeBundle`; owns the overlay handshake state and the worker instance. |
+| `packages/core/src/linter.ts` | The deep module. `createLinter(options, adapters)` returns `{ invalidate, lint, lintAll, remove }`; also exports `filterResults`, `buildOverlayPayload`, `OverlayManager` and `shouldIgnoreModule` for testing. Knows ESLint and the Vite plugin-context type; no Vite hooks. |
+| `packages/core/src/worker.ts` | Worker adapter, around 60 lines. Queues `lint` messages one at a time, answers `flush` after the queue drains, and posts overlay payloads and errors to the main thread. It sends a repeated error object one time. |
 | `packages/core/src/client/preamble.ts` | Builds the inline `<script>` that imports the runtime virtual module and calls `inject()`. |
 | `packages/core/src/client/runtime.ts` | Browser half of the custom overlay. Standalone ESM, Shadow DOM, zero imports at runtime. |
 | `packages/core/src/types.ts` | Public option types. JSDoc here is bilingual (English block, then Chinese) and is the source the docs mirror. |
@@ -58,6 +58,14 @@ The plugin only lints in `serve` (`build` and `test` default to off), so `vite b
 
 `cache`, `cacheLocation` and `fix` are deliberately absent from `PLUGIN_OPTION_KEYS`: they are real ESLint options the plugin passes through.
 
+### Patterns resolve against `process.cwd()`
+
+`createFilter` in the linter and `Vite.withFilter` both resolve a relative pattern against `process.cwd()`. The two filters agree, so `index.ts` passes `include` and `exclude` to `withFilter` without change. ESLint resolves the patterns of a full-project scan from its own `cwd`, which defaults to `process.cwd()`.
+
+Do not change this base in a minor or patch release. A different base changes which files a user's patterns select.
+
+The linter filters every result again before `outputFixes`, so an excluded file is neither reported nor rewritten.
+
 ### `context` is per call, never captured
 
 Vite runs `transform` hooks concurrently. The linter takes the `PluginContext` as an argument on every `lint`/`lintAll` call; a captured closure would be overwritten between concurrent lints and emit to the wrong module. The worker omits it entirely and emits to stdout.
@@ -66,15 +74,21 @@ Vite runs `transform` hooks concurrently. The linter takes the `PluginContext` a
 
 Under `serve` with `customOverlay` on, `index.ts` injects the runtime via `transformIndexHtml`. It then waits for a `vite:eslint2:runtime-loaded` ping over Vite's WebSocket. Only after that ping does it push `vite:eslint2:overlay` payloads.
 
-Payloads that arrive before the ping are buffered in `pendingPayload`. The plugin replays them on the ping.
+Payloads that arrive before the ping are buffered in `pendingPayload`. The plugin replays them on the ping. Worker payloads go through the same `pushOverlay` path, so the degrade warning also works in worker mode.
 
-No ping within `OVERLAY_DEGRADE_GRACE_MS` (2000 ms) means a DOM-less environment (mini-program, SSR, headless). The plugin warns once, stops pushing, and keeps printing to the terminal.
+The degrade timer starts when an HTML entry is served. No ping within `OVERLAY_DEGRADE_GRACE_MS` (2000 ms) means the runtime could not load (CSP, script error, DOM-less SSR). The plugin warns once and stops pushing; a later ping resumes pushes. A server that never serves an HTML entry (mini-program) gets no warning and no overlay.
 
 In this mode `index.ts` passes an `emit` adapter that writes to `console.log`. `report` therefore never reaches `context.error`/`context.warn` — doing so would trigger the native overlay the custom one replaces.
 
 The WebSocket event names are inlined as string literals in `client/runtime.ts` (it must bundle without importing node-side modules) **and** exported from `constants.ts`. Change both or the handshake silently stops matching.
 
 The runtime bundle is read from `dist/client-runtime.js` at first use. Running the plugin from source without `pnpm build` throws `custom overlay runtime bundle not found`.
+
+### Worker lifecycle
+
+`buildEnd` waits for the worker to drain its lint queue before terminating it and clearing the reference. Each watch rebuild starts a fresh worker. With `lintDirtyOnly: false`, the linter shares one full-project scan per build, including a scan requested by `lintOnStart`. In dev, matching file changes invalidate the previous scan so the next matching transform scans again.
+
+A delete must also leave the custom overlay. An `unlink` or `unlinkDir` event calls `linter.remove`, which drops the entry of that file or directory and everything below it. In worker mode the plugin sends a `remove` message instead. A full scan replaces the overlay table, so a file that is no longer on disk loses its entry there too.
 
 ### Worker color
 
@@ -92,7 +106,7 @@ A worker's stdout is a pipe, so picocolors disables color at module load. `getWo
 
 - **Lint.** Biome through `ultracite` (`biome.json` extends `ultracite/biome/core` and `ultracite/biome/react`, trailing commas everywhere). `biome.json` excludes `**/examples`, `**/.pi`, `**/.claude`, `**/.codex` and `lerna.json`. Biome 2.6 formats SVGs, so `vite-plugin-eslint2.svg` is formatter output, not hand-written. There is no git hook: CI runs `pnpm check` and `.vscode/settings.json` formats on save, nothing else enforces it locally.
 - **Comments and docs.** Public option JSDoc in `types.ts` and the guide pages in `docs/docs/*/guide/options.md` are mirrored in English and Chinese; change both in the same commit. File comments are English.
-- **Tests.** Vitest at the behavior boundary. `linter.test.ts` covers the pure helpers with hand-built `LinterResult` fixtures. `linter.integration.test.ts` runs the installed ESLint against a temp directory — extend it rather than mocking ESLint's API shape, since it is what catches an ESLint major breaking the plugin. Use `mkdtemp` + `tmpdir` and clean up in `afterEach`.
+- **Tests.** Vitest at the behavior boundary. `linter.test.ts` covers pure helpers with hand-built `LinterResult` fixtures. `linter.integration.test.ts` runs the installed ESLint against a temp directory. `index.integration.test.ts` builds `dist` with `tsdown` in `beforeAll` and uses Vite's `build` and `createServer` APIs against it. Use `mkdtemp` + `tmpdir` and clean up in `afterEach`.
 - **Docs site.** Rspress, content root `docs/docs/`, one directory per locale (`en`, `zh`). Nav and sidebar come from `_nav.json` and `_meta.json` in each locale directory, not from the config. `en` is the default locale so its routes carry no prefix; `zh` keeps `/zh/`. Static files live in `docs/docs/public/`. Page URLs are stable — `/guide/*` and `/zh/guide/*` — so keep file names when editing.
 - **Commits.** Conventional Commits (`feat:`, `fix:`, `refactor:`, `docs:`, `chore:`). `pnpm release` runs `lerna version` on `main` after `preversion` (`fix`, `typecheck`, `test`).
 - **This file.** Root only, by design: `docs` and `examples/react-ts` are thin enough that a per-member file would restate it.
