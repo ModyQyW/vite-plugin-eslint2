@@ -6,7 +6,7 @@
   { "type": "file", "name": "upgrade", "label": "升级" },
   {
     "type": "file",
-    "name": "migrate-from-vite-plugin-eslint",
+    "name": "migration",
     "label": "迁移"
   },
   { "type": "file", "name": "faq", "label": "常见问题" }

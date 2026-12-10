@@ -66,4 +66,4 @@ Delete the option. If you used it for a first full scan, set `lintOnStart: true`
 
 4.0.0 rewrote the plugin internals. The options and their defaults stay the same as in 3.x, and 4.0.0 adds `lintDirtyOnly` (default `true`), which keeps the 3.x behaviour.
 
-Releases from 3.0.0 to 3.3.0 need no other step. The package name changed in 3.2.0; to replace the old name, see [Migration](./migrate-from-vite-plugin-eslint#from-modyqywvite-plugin-eslint).
+Releases from 3.0.0 to 3.3.0 need no other step. The package name changed in 3.2.0; to replace the old name, see [Migration](./migration#from-modyqywvite-plugin-eslint).

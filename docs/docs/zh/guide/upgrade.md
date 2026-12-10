@@ -66,4 +66,4 @@ ESLint 10 使用 flat config。`overrideConfig` 接收 flat config 对象，`ove
 
 4.0.0 重写了插件内部实现。选项和默认值与 3.x 相同，另外新增 `lintDirtyOnly`（默认 `true`），保持 3.x 的行为。
 
-3.0.0 到 3.3.0 无需其他操作。包名在 3.2.0 改变；替换旧包名见[迁移](./migrate-from-vite-plugin-eslint#从-modyqywvite-plugin-eslint-迁移)。
+3.0.0 到 3.3.0 无需其他操作。包名在 3.2.0 改变；替换旧包名见[迁移](./migration#从-modyqywvite-plugin-eslint-迁移)。
