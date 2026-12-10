@@ -28,7 +28,7 @@ hero:
 features:
   - title: Vite 8, ESLint 10
     icon: 🚀
-    details: The plugin needs the same Node.js range as Vite 8. ESLint 10 needs Node.js 20.19 or newer.
+    details: The plugin needs the same Node.js range as Vite 8. ESLint 10 needs Node.js ^20.19.0 || ^22.13.0 || >=24. Node.js latest LTS is always recommended.
     link: /guide/getting-started
   - title: Lint off the main thread
     icon: 🧵

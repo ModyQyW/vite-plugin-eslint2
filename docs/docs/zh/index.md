@@ -28,7 +28,7 @@ hero:
 features:
   - title: Vite 8，ESLint 10
     icon: 🚀
-    details: 插件对 Node.js 的要求与 Vite 8 相同。ESLint 10 要求 Node.js 20.19 或更高。
+    details: 插件对 Node.js 的要求与 Vite 8 相同。ESLint 10 要求 Node.js ^20.19.0 || ^22.13.0 || >=24。建议总是使用 Node.js 最新 LTS 版本。
     link: /zh/guide/getting-started
   - title: 不占主线程
     icon: 🧵
