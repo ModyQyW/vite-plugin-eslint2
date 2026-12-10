@@ -8,7 +8,7 @@ description: 安装 vite-plugin-eslint2，确认 Node.js 下限，再把插件�
 
 `vite-plugin-eslint2` 在 Vite 里跑 ESLint。支持 Vite v8 和 ESLint v10。
 
-插件本身要求 Node.js `^20.19.0 || >=22.12.0`，与 Vite 8 相同。ESLint v10 要求 Node.js `^20.19.0 || ^22.13.0 || >=24`。
+插件本身要求 Node.js `^20.19.0 || >=22.12.0`，与 Vite 8 相同。ESLint v10 要求 Node.js `^20.19.0 || ^22.13.0 || >=24`。建议总是使用 Node.js 最新 LTS 版本。
 
 > Nuxt 项目请用 [@nuxt/eslint](https://github.com/nuxt/eslint)。
 

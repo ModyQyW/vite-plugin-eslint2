@@ -25,7 +25,7 @@
 
 ## 介绍
 
-Vite 的 ESLint 插件。支持 Vite v8 和 ESLint v10。要求 Node.js `^20.19.0 || >=22.12.0`。
+Vite 的 ESLint 插件。支持 Vite v8 和 ESLint v10。要求 Node.js `^20.19.0 || >=22.12.0`。建议总是使用 Node.js 最新 LTS 版本。
 
 用法、选项和示例见[文档](https://vite-plugin-eslint2.modyqyw.top/)。
 

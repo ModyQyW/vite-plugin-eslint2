@@ -8,7 +8,7 @@ description: Install vite-plugin-eslint2, check the Node.js floor, and add the p
 
 `vite-plugin-eslint2` runs ESLint inside Vite. It supports Vite v8 and ESLint v10.
 
-The plugin needs Node.js `^20.19.0 || >=22.12.0`, the same range as Vite 8. ESLint v10 needs Node.js `^20.19.0 || ^22.13.0 || >=24`.
+The plugin needs Node.js `^20.19.0 || >=22.12.0`, the same range as Vite 8. ESLint v10 needs Node.js `^20.19.0 || ^22.13.0 || >=24`. Node.js latest LTS is always recommended.
 
 > For Nuxt projects, use [@nuxt/eslint](https://github.com/nuxt/eslint).
 

@@ -4,7 +4,7 @@ This guide covers the architecture and how to get a local environment running.
 
 ## Prerequisites
 
-- Node.js `^22.22.2 || >=24.15.0`. The toolchain needs it; the published package supports `^20.19.0 || >=22.12.0`, the same range as Vite 8.
+- Node.js 26.
 - pnpm 12, enforced by `only-allow`.
 - ESLint v10 to run the example.
 

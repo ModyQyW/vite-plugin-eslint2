@@ -25,7 +25,7 @@ English | [简体中文](./README.zh-CN.md)
 
 ## Introduction
 
-ESLint plugin for Vite. Supports Vite v8 and ESLint v10. Requires Node.js `^20.19.0 || >=22.12.0`.
+ESLint plugin for Vite. Supports Vite v8 and ESLint v10. Requires Node.js `^20.19.0 || >=22.12.0`. Node.js latest LTS is always recommended.
 
 See the [documentation](https://vite-plugin-eslint2.modyqyw.top/) for usage, options and examples.
 
