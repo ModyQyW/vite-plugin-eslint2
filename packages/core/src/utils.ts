@@ -2,9 +2,9 @@ import { isAbsolute, posix, resolve } from "node:path";
 import picomatch from "picomatch";
 import { normalizePath } from "vite";
 import type {
-  ESLintPluginOptions,
   ESLintPluginUserOptions,
   FilterPattern,
+  ResolvedOptions,
 } from "./types";
 
 export const getOptions = ({
@@ -25,24 +25,28 @@ export const getOptions = ({
   emitWarningAsError,
   customOverlay,
   ...eslintConstructorOptions
-}: ESLintPluginUserOptions): ESLintPluginOptions => ({
-  test: test ?? false,
-  dev: dev ?? true,
-  build: build ?? false,
-  cache: cache ?? true,
-  include: include ?? ["src/**/*.{js,jsx,ts,tsx,vue,svelte}"],
-  exclude: exclude ?? ["node_modules", "virtual:"],
-  eslintPath: eslintPath ?? "eslint",
-  formatter: formatter ?? "stylish",
-  lintInWorker: lintInWorker ?? false,
-  lintOnStart: lintOnStart ?? false,
-  lintDirtyOnly: lintDirtyOnly ?? true,
-  emitError: emitError ?? true,
-  emitErrorAsWarning: emitErrorAsWarning ?? false,
-  emitWarning: emitWarning ?? true,
-  emitWarningAsError: emitWarningAsError ?? false,
-  customOverlay: customOverlay ?? false,
-  ...eslintConstructorOptions,
+}: ESLintPluginUserOptions = {}): ResolvedOptions => ({
+  plugin: {
+    test: test ?? false,
+    dev: dev ?? true,
+    build: build ?? false,
+    include: include ?? ["src/**/*.{js,jsx,ts,tsx,vue,svelte}"],
+    exclude: exclude ?? ["node_modules", "virtual:"],
+    eslintPath: eslintPath ?? "eslint",
+    formatter: formatter ?? "stylish",
+    lintInWorker: lintInWorker ?? false,
+    lintOnStart: lintOnStart ?? false,
+    lintDirtyOnly: lintDirtyOnly ?? true,
+    emitError: emitError ?? true,
+    emitErrorAsWarning: emitErrorAsWarning ?? false,
+    emitWarning: emitWarning ?? true,
+    emitWarningAsError: emitWarningAsError ?? false,
+    customOverlay: customOverlay ?? false,
+  },
+  eslint: {
+    cache: cache ?? true,
+    ...eslintConstructorOptions,
+  },
 });
 
 // The characters that `createFilter` escapes in the root before it joins a

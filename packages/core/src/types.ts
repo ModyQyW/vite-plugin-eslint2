@@ -218,6 +218,32 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
 export type ESLintPluginUserOptions = Partial<ESLintPluginOptions>;
 
 /**
+ * Options owned by the plugin after defaults are applied. `cache` stays out
+ * because it is an ESLint constructor option.
+ */
+export type PluginOptions = Omit<
+  ESLintPluginOptions,
+  keyof ESLint.ESLint.Options
+>;
+
+/**
+ * Normalized options: plugin behaviour and ESLint constructor options are kept
+ * apart so no plugin key can leak into the ESLint constructor.
+ */
+export interface ResolvedOptions {
+  plugin: PluginOptions;
+  eslint: ESLint.ESLint.Options;
+}
+
+export type SeverityOptions = Pick<
+  PluginOptions,
+  | "emitError"
+  | "emitErrorAsWarning"
+  | "emitWarning"
+  | "emitWarningAsError"
+>;
+
+/**
  * Styling and behaviour options for the custom overlay.
  *
  * 自定义遮罩层的样式和行为配置。

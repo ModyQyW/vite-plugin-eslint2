@@ -2,22 +2,19 @@ import { resolve } from "node:path";
 import pico from "picocolors";
 import type * as Vite from "vite";
 import { createFilter, normalizePath } from "vite";
-import {
-  COLOR_MAPPING,
-  ESLINT_SEVERITY,
-  PLUGIN_NAME,
-  PLUGIN_OPTION_KEYS,
-} from "./constants";
+import { COLOR_MAPPING, ESLINT_SEVERITY, PLUGIN_NAME } from "./constants";
 import type {
   ESLintConstructorOptions,
   ESLintFormatter,
   ESLintInstance,
   ESLintLintResults,
   ESLintOutputFixes,
-  ESLintPluginOptions,
   Filter,
   FilterPattern,
   OverlayPayload,
+  PluginOptions,
+  ResolvedOptions,
+  SeverityOptions,
   TextType,
 } from "./types";
 
@@ -53,34 +50,22 @@ export type OverlayPayloadSink = (payload: OverlayPayload | undefined) => void;
 // biome-ignore lint/suspicious/noExplicitAny: Work as expected.
 const interopDefault = (m: any) => m.default || m;
 
-// Any key outside PLUGIN_OPTION_KEYS goes to the ESLint constructor. `cache` works
-// only because ESLint uses the same name for the same option.
-const getESLintConstructorOptions = (
-  options: ESLintPluginOptions,
-): ESLintConstructorOptions => ({
-  ...Object.fromEntries(
-    Object.entries(options).filter(
-      ([key]) =>
-        !PLUGIN_OPTION_KEYS.includes(
-          key as (typeof PLUGIN_OPTION_KEYS)[number],
-        ),
-    ),
-  ),
-  errorOnUnmatchedPattern: false,
-});
-
 const initializeESLint = async (
-  options: ESLintPluginOptions,
+  plugin: PluginOptions,
+  eslintOptions: ESLintConstructorOptions,
   root?: string,
 ) => {
-  const { eslintPath, formatter } = options;
+  const { eslintPath, formatter } = plugin;
   try {
     const _module = await import(eslintPath);
     const module = interopDefault(_module);
     const ESLintClass = module.loadESLint
       ? await module.loadESLint()
       : module.ESLint;
-    const constructorOptions = getESLintConstructorOptions(options);
+    const constructorOptions: ESLintConstructorOptions = {
+      ...eslintOptions,
+      errorOnUnmatchedPattern: false,
+    };
     // ESLint finds its config file and resolves relative patterns from `cwd`.
     // The plugin lints the Vite project, so default it to the Vite root.
     if (root !== undefined && constructorOptions.cwd === undefined) {
@@ -204,7 +189,7 @@ export const shouldIgnoreModule = async (
 // (severity channel) for emission. Exported for testing.
 export const filterResults = (
   results: ESLintLintResults,
-  options: ESLintPluginOptions,
+  options: SeverityOptions,
 ): { results: ESLintLintResults; textType: TextType } => {
   let filtered = [...results];
   if (!options.emitError) {
@@ -250,7 +235,7 @@ const report = async (
  */
 export const buildOverlayPayload = (
   results: ESLintLintResults,
-  options: ESLintPluginOptions,
+  options: SeverityOptions,
 ): OverlayPayload => {
   const errorSeverity = options.emitErrorAsWarning ? "warning" : "error";
   const warningSeverity = options.emitWarningAsError ? "error" : "warning";
@@ -333,27 +318,28 @@ export interface LinterAdapters {
 }
 
 export function createLinter(
-  options: ESLintPluginOptions,
+  resolved: ResolvedOptions,
   adapters?: LinterAdapters,
   root?: string,
 ): Linter {
+  const { plugin, eslint } = resolved;
   const filter = createFilter(
-    options.include,
-    options.exclude,
+    plugin.include,
+    plugin.exclude,
     root === undefined ? undefined : { resolve: root },
   );
   const projectFiles =
-    root !== undefined && options.cwd !== undefined
-      ? [options.include]
+    root !== undefined && eslint.cwd !== undefined
+      ? [plugin.include]
           .flat()
           .map((pattern) => normalizePath(resolve(root, pattern)))
-      : options.include;
+      : plugin.include;
   let eslintInstance: ESLintInstance;
   let formatter: ESLintFormatter;
   let outputFixes: ESLintOutputFixes;
 
   // Eager initialization: starts at construction, awaited before each lint.
-  const ready = initializeESLint(options, root).then((result) => {
+  const ready = initializeESLint(plugin, eslint, root).then((result) => {
     ({ eslintInstance, formatter, outputFixes } = result);
   });
   // Handle the rejection from the start. `ready` stays rejected for the lints
@@ -387,10 +373,10 @@ export function createLinter(
     if (lintResults.length === 0 && !full) {
       return;
     }
-    if (options.fix) {
+    if (eslint.fix) {
       await outputFixes(lintResults);
     }
-    const { results, textType } = filterResults(lintResults, options);
+    const { results, textType } = filterResults(lintResults, plugin);
     // Update the overlay for every file in this scan. A file that no longer
     // reports must lose its old entry, even when another file still reports.
     // A full scan replaces the table, so the entry of a deleted file goes away.
@@ -400,7 +386,7 @@ export function createLinter(
         overlayManager.upsert(
           {
             results: [
-              ...buildOverlayPayload(results, options).results,
+              ...buildOverlayPayload(results, plugin).results,
               ...lintResults
                 .filter((result) => !visible.has(result.filePath))
                 .map((result) => ({ filePath: result.filePath, messages: [] })),
@@ -419,7 +405,7 @@ export function createLinter(
 
   let lintAllPromise: Promise<void> | undefined;
   const lintAll = (context?: Vite.Rolldown.PluginContext) => {
-    if (options.lintDirtyOnly) {
+    if (plugin.lintDirtyOnly) {
       return lintFiles(projectFiles, context, true);
     }
     lintAllPromise ??= lintFiles(projectFiles, context, true);
@@ -437,7 +423,7 @@ export function createLinter(
       if (await shouldIgnoreModule(id, filter, eslintInstance)) {
         return;
       }
-      if (options.lintDirtyOnly) {
+      if (plugin.lintDirtyOnly) {
         return lintFiles(getFilePath(id), context);
       }
       return lintAll(context);

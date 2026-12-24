@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { createFilter, normalizePath } from "vite";
 import { describe, expect, it } from "vitest";
-import { toRootFilterRegExps } from "./utils";
+import { getOptions, toRootFilterRegExps } from "./utils";
 
 const root = "/repo/apps/web";
 
@@ -20,6 +20,21 @@ const hookFilter = (patterns: string | string[]) => {
   const regexps = toRootFilterRegExps(patterns, root);
   return (id: string) => regexps.some((regexp) => regexp.test(id));
 };
+
+describe("getOptions", () => {
+  it("keeps plugin options out of the ESLint constructor options", () => {
+    const { plugin, eslint } = getOptions({
+      cache: false,
+      fix: true,
+      include: "src/**/*.ts",
+      lintInWorker: true,
+    });
+
+    expect(plugin.include).toBe("src/**/*.ts");
+    expect(plugin.lintInWorker).toBe(true);
+    expect(eslint).toEqual({ cache: false, fix: true });
+  });
+});
 
 describe("toRootFilterRegExps", () => {
   it.each([

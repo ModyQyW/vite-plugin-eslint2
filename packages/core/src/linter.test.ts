@@ -8,8 +8,8 @@ import {
 } from "./linter";
 import type {
   ESLintLintResults,
-  ESLintPluginOptions,
   OverlayPayload,
+  SeverityOptions,
 } from "./types";
 
 describe("shouldIgnoreModule", () => {
@@ -67,10 +67,7 @@ describe("shouldIgnoreModule", () => {
   });
 });
 
-const baseOptions: Pick<
-  ESLintPluginOptions,
-  "emitError" | "emitWarning" | "emitErrorAsWarning" | "emitWarningAsError"
-> = {
+const baseOptions: SeverityOptions = {
   emitError: true,
   emitWarning: true,
   emitErrorAsWarning: false,
@@ -114,7 +111,7 @@ describe("filterResults", () => {
     const { results: filtered } = filterResults(results, {
       ...baseOptions,
       emitError: false,
-    } as ESLintPluginOptions);
+    });
     // removing errors drops errorCount to 0, so filterESLintLintResults drops it
     expect(filtered).toHaveLength(0);
   });
@@ -126,7 +123,7 @@ describe("filterResults", () => {
     const { results: filtered } = filterResults(results, {
       ...baseOptions,
       emitWarning: false,
-    } as ESLintPluginOptions);
+    });
     expect(filtered).toHaveLength(0);
   });
 
@@ -136,7 +133,7 @@ describe("filterResults", () => {
     ];
     const { textType } = filterResults(
       results,
-      baseOptions as ESLintPluginOptions,
+      baseOptions,
     );
     expect(textType).toBe("error");
   });
@@ -148,7 +145,7 @@ describe("filterResults", () => {
     const { textType } = filterResults(results, {
       ...baseOptions,
       emitErrorAsWarning: true,
-    } as ESLintPluginOptions);
+    });
     expect(textType).toBe("warning");
   });
 
@@ -158,7 +155,7 @@ describe("filterResults", () => {
     ];
     const { textType } = filterResults(
       results,
-      baseOptions as ESLintPluginOptions,
+      baseOptions,
     );
     expect(textType).toBe("warning");
   });
@@ -170,7 +167,7 @@ describe("filterResults", () => {
     const { textType } = filterResults(results, {
       ...baseOptions,
       emitWarningAsError: true,
-    } as ESLintPluginOptions);
+    });
     expect(textType).toBe("error");
   });
 });
@@ -187,7 +184,7 @@ describe("buildOverlayPayload", () => {
     ];
     const payload = buildOverlayPayload(
       results,
-      baseOptions as ESLintPluginOptions,
+      baseOptions,
     );
     expect(
       payload.results[0].messages.map((message) => message.severity),
@@ -205,7 +202,7 @@ describe("buildOverlayPayload", () => {
     const payload = buildOverlayPayload(results, {
       ...baseOptions,
       emitErrorAsWarning: true,
-    } as ESLintPluginOptions);
+    });
     expect(payload.results[0].messages[0].severity).toBe("warning");
   });
 
@@ -220,7 +217,7 @@ describe("buildOverlayPayload", () => {
     const payload = buildOverlayPayload(results, {
       ...baseOptions,
       emitWarningAsError: true,
-    } as ESLintPluginOptions);
+    });
     expect(payload.results[0].messages[0].severity).toBe("error");
   });
 
@@ -242,7 +239,7 @@ describe("buildOverlayPayload", () => {
     ];
     const payload = buildOverlayPayload(
       results,
-      baseOptions as ESLintPluginOptions,
+      baseOptions,
     );
     const [firstResult] = payload.results;
     const [msg] = firstResult.messages;

@@ -4,14 +4,15 @@ import { PLUGIN_NAME } from "./constants";
 import type { OverlayPayloadSink } from "./linter";
 import { createLinter } from "./linter";
 import type {
-  ESLintPluginOptions,
+  ResolvedOptions,
   WorkerRequest,
   WorkerResponse,
 } from "./types";
 
 const debug = createDebug(`${PLUGIN_NAME}:worker`);
 
-const options = workerData.options as ESLintPluginOptions;
+const options = workerData.options as ResolvedOptions;
+const plugin = options.plugin;
 const root = workerData.root as string | undefined;
 
 // Errors reach the main thread, which owns the logger. A failed ESLint start
@@ -29,7 +30,7 @@ const postError = (error: unknown) => {
 // With the custom overlay on, the structured payload goes to the main thread over
 // parentPort, which pushes it to the browser. The terminal keeps using stdout
 // because no `emit` adapter is passed here, so `report` falls back to `log()`.
-const onOverlayPayload: OverlayPayloadSink | undefined = options.customOverlay
+const onOverlayPayload: OverlayPayloadSink | undefined = plugin.customOverlay
   ? (payload) =>
       parentPort?.postMessage({
         type: "overlay-payload",
@@ -52,7 +53,7 @@ const enqueue = (task: () => void | Promise<void>) => {
 };
 
 debug("==== worker start ====");
-if (options.lintOnStart) {
+if (plugin.lintOnStart) {
   debug("Lint on start");
   enqueue(() => linter.lintAll());
 }

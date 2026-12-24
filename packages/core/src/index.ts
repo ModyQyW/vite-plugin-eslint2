@@ -101,7 +101,8 @@ const flushWorker = (target: Worker) =>
 export default function ESLintPlugin(
   userOptions: ESLintPluginUserOptions = {},
 ): Vite.Plugin {
-  const options = getOptions(userOptions);
+  const resolvedOptions = getOptions(userOptions);
+  const options = resolvedOptions.plugin;
   const customOverlayEnabled = options.customOverlay !== false;
 
   let worker: Worker | undefined;
@@ -290,7 +291,7 @@ export default function ESLintPlugin(
         }
         debug("Initialize worker");
         worker = new Worker(resolve(__dirname, `worker${ext}`), {
-          workerData: { options, root: resolvedRoot },
+          workerData: { options: resolvedOptions, root: resolvedRoot },
           env: getWorkerEnv(),
         });
         worker.on("message", (message: WorkerResponse) => {
@@ -314,7 +315,7 @@ export default function ESLintPlugin(
       const useCustomOverlayInServe =
         customOverlayEnabled && resolvedCommand === "serve";
       linter = createLinter(
-        options,
+        resolvedOptions,
         {
           emit: useCustomOverlayInServe ? makeEmit() : undefined,
           onOverlayPayload: useCustomOverlayInServe

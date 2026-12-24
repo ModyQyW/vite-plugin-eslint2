@@ -17,29 +17,6 @@ export const WS_OVERLAY_EVENT = "vite:eslint2:overlay";
 // Virtual module ID for the custom overlay runtime.
 export const RUNTIME_CLIENT_RUNTIME_PATH = "/@vite-plugin-eslint2-runtime";
 
-// Plugin-only option keys. `ESLintPluginOptions extends ESLint.ESLint.Options`, so
-// plugin and ESLint options share one namespace: getOptions destructures these to
-// apply defaults, and getESLintConstructorOptions filters them out before handing
-// the rest to the ESLint constructor. `cache` is missing on purpose, because it is
-// a real ESLint option the plugin passes through.
-export const PLUGIN_OPTION_KEYS = [
-  "test",
-  "dev",
-  "build",
-  "include",
-  "exclude",
-  "eslintPath",
-  "formatter",
-  "lintInWorker",
-  "lintOnStart",
-  "lintDirtyOnly",
-  "emitError",
-  "emitErrorAsWarning",
-  "emitWarning",
-  "emitWarningAsError",
-  "customOverlay",
-] as const;
-
 export const COLOR_MAPPING: Record<
   TextType,
   keyof Omit<Colors, "isColorSupported">
