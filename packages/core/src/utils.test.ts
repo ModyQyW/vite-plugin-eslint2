@@ -74,6 +74,42 @@ describe("toRootFilterRegExps", () => {
     expect(ids.filter(hookFilter(pattern))).toEqual(accepted);
   });
 
+  it("matches attribute-suffixed ids like createFilter", () => {
+    const base = `${root}/src/a.ts`;
+    const attributes = encodeURIComponent(JSON.stringify({ type: "json" }));
+    const attributed = `${base}?attributes=${attributes}`;
+    const linterFilter = createFilter("src/**/*.ts", null, { resolve: root });
+    expect(linterFilter(attributed)).toBe(true);
+    expect(hookFilter("src/**/*.ts")(attributed)).toBe(true);
+
+    const queried = `${base}?foo=1&attributes=${attributes}`;
+    const queriedFilter = createFilter("src/**/*.ts?foo=1", null, {
+      resolve: root,
+    });
+    expect(queriedFilter(queried)).toBe(true);
+    expect(hookFilter("src/**/*.ts?foo=1")(queried)).toBe(true);
+  });
+
+  it("rejects malformed attribute suffixes like createFilter", () => {
+    const base = `${root}/src/a.ts`;
+    const linterFilter = createFilter("src/**/*.ts", null, { resolve: root });
+    const malformed = [
+      `${base}?attributes={}`,
+      `${base}?attributes={not-json}`,
+      `${base}?attributes=%7B%7D`,
+      `${base}?attributes=%7Bnot-json%7D`,
+      `${base}?attributes=%7b%22type%22%3a%22json%22%7d`,
+      `${base}?raw`,
+      `${base}?attributes=%7B%22a%22%3A%22b%22%7D&foo=1`,
+    ];
+    for (const id of malformed) {
+      expect(linterFilter(id)).toBe(false);
+      expect(hookFilter("src/**/*.ts")(id)).toBe(false);
+    }
+    expect(linterFilter(`\0${base}`)).toBe(false);
+    expect(hookFilter("src/**/*.ts")(`\0${base}`)).toBe(false);
+  });
+
   it("matches nothing for an empty pattern list", () => {
     expect(matchesAny([], `${root}/src/a.ts`)).toBe(false);
     expect(matchesAny("", `${root}/src/a.ts`)).toBe(false);
@@ -88,8 +124,9 @@ describe("toRootFilterRegExps", () => {
   it("escapes glob syntax in the root", () => {
     // `resolve` adds the drive letter on Windows.
     const base = normalizePath(resolve("/repo"));
-    const [regexp] = toRootFilterRegExps("src/*.ts", `${base}/(app)`);
-    expect(regexp?.test(`${base}/(app)/src/a.ts`)).toBe(true);
-    expect(regexp?.test(`${base}/app/src/a.ts`)).toBe(false);
+    const wildcardRoot = `${base}/[app]{1}+`;
+    const [regexp] = toRootFilterRegExps("src/*.ts", wildcardRoot);
+    expect(regexp?.test(`${wildcardRoot}/src/a.ts`)).toBe(true);
+    expect(regexp?.test(`${base}/app1/src/a.ts`)).toBe(false);
   });
 });

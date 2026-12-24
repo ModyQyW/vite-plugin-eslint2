@@ -1,6 +1,7 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { createDebug } from "obug";
-import { PLUGIN_NAME } from "./constants";
+import { createBatchScheduler } from "./batch-scheduler";
+import { LINT_BATCH_WINDOW_MS, PLUGIN_NAME } from "./constants";
 import type { OverlayPayloadSink } from "./linter";
 import { createLinter } from "./linter";
 import { serializeError } from "./serialized-error";
@@ -51,17 +52,43 @@ const enqueue = (task: () => void | Promise<void>) => {
   queue = queue.then(task).catch(postError);
 };
 
+// Coalesce transform ids that arrive in one short window, so the batch reaches
+// ESLint as one lintFiles call.
+const pendingLintIds = new Set<string>();
+const lintBatchScheduler = createBatchScheduler(LINT_BATCH_WINDOW_MS, () => {
+  if (pendingLintIds.size === 0) {
+    return;
+  }
+  const ids = [...pendingLintIds];
+  pendingLintIds.clear();
+  enqueue(() => linter.lintMany(ids));
+});
+
 debug("==== worker start ====");
-if (plugin.lintOnStart) {
-  debug("Lint on start");
-  enqueue(() => linter.lintAll());
-}
 
 parentPort?.on("message", (message: WorkerRequest) => {
+  if (message.type === "lint") {
+    pendingLintIds.add(message.id);
+    lintBatchScheduler.schedule();
+    return;
+  }
+  // Keep message order: finish the pending lint batch before invalidating,
+  // resetting, flushing, or removing anything.
+  lintBatchScheduler.flush();
   if (message.type === "flush") {
     queue.then(() =>
       parentPort?.postMessage({ type: "flushed" } satisfies WorkerResponse),
     );
+    return;
+  }
+  if (message.type === "reset") {
+    enqueue(async () => {
+      linter.reset();
+      if (plugin.lintOnStart) {
+        debug("Lint on start");
+        await linter.lintAll();
+      }
+    });
     return;
   }
   const { id } = message;
@@ -71,8 +98,5 @@ parentPort?.on("message", (message: WorkerRequest) => {
   }
   if (message.type === "remove") {
     enqueue(() => linter.remove(id));
-    return;
   }
-  debug(`lint ${id}`);
-  enqueue(() => linter.lint(id));
 });

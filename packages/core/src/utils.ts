@@ -10,7 +10,7 @@ import type {
 const DEFAULT_INCLUDE = ["src/**/*.{js,jsx,ts,tsx,vue,svelte}"];
 const DEFAULT_EXCLUDE = ["**/node_modules/**"];
 
-const normalizePatterns = (patterns: FilterPattern): string[] =>
+export const normalizePatterns = (patterns: FilterPattern): string[] =>
   [patterns].flat().filter((pattern) => pattern.length > 0);
 
 export const getOptions = ({
@@ -63,6 +63,21 @@ const GLOB_SYNTAX = /[-^$*+?.()|[\]{}]/gu;
 // hook filter reads an empty include list as "no restriction".
 const NEVER_MATCH = /(?!)/u;
 
+// Vite's hook filter only runs RegExps, so it cannot call `stripAttributes` or
+// reject null-byte ids like `createFilter` does. Match Vite's canonical encoded
+// JSON object shape as a superset; the linter still verifies key order and
+// filters every result.
+const ENCODED_ATTRIBUTES = "%7B%22(?:[A-Za-z0-9\\-_.!~*'()]|%[0-9A-F]{2})+%7D";
+
+const makeHookRegExp = (glob: string) => {
+  const matcher = picomatch.makeRe(glob, { dot: true });
+  const body = matcher.source.slice(1, -1);
+  return new RegExp(
+    `^(?!.*\\0)(?:${body})(?:(?:\\?|&)attributes=${ENCODED_ATTRIBUTES})?$`,
+    matcher.flags,
+  );
+};
+
 /**
  * Build the RegExps for the `transform` hook filter. Empty patterns are dropped;
  * an empty list selects nothing.
@@ -80,11 +95,10 @@ export const toRootFilterRegExps = (patterns: FilterPattern, root: string) => {
   }
   const base = normalizePath(resolve(root)).replace(GLOB_SYNTAX, "\\$&");
   return normalized.map((pattern) =>
-    picomatch.makeRe(
+    makeHookRegExp(
       isAbsolute(pattern) || pattern.startsWith("**")
         ? normalizePath(pattern)
         : posix.join(base, normalizePath(pattern)),
-      { dot: true },
     ),
   );
 };

@@ -4,6 +4,7 @@ import path from "node:path";
 import { normalizePath } from "vite";
 import { afterEach, describe, expect, it } from "vitest";
 import { createLinter } from "./linter";
+import { makeCountingESLintSource } from "./test-fixtures";
 import type { OverlayPayload } from "./types";
 import { getOptions } from "./utils";
 
@@ -36,6 +37,10 @@ const baseProject = {
   "src/a.js": "const unusedValue = 1;\n",
 };
 
+const countingESLintSource = makeCountingESLintSource({
+  lintLog: "calls.log",
+});
+
 afterEach(async () => {
   await Promise.all(
     createdDirs.map((dir) => rm(dir, { recursive: true, force: true })),
@@ -44,6 +49,177 @@ afterEach(async () => {
 });
 
 describe("createLinter integration", () => {
+  it("batches concurrent lint calls into one lintFiles call", async () => {
+    const files: Record<string, string> = {
+      "custom-eslint.mjs": countingESLintSource,
+    };
+    for (let index = 0; index < 10; index += 1) {
+      files[`src/file-${index}.js`] = "export const value = 1;\n";
+    }
+    const dir = await makeProject(files);
+    const linter = createLinter(
+      getOptions({
+        eslintPath: "./custom-eslint.mjs",
+        include: ["src/**/*.js"],
+      }),
+      {},
+      dir,
+    );
+    const ids = Array.from({ length: 10 }, (_, index) =>
+      normalizePath(path.join(dir, `src/file-${index}.js`)),
+    );
+
+    await Promise.all(ids.map((id) => linter.lint(id)));
+
+    const calls = (await readFile(path.join(dir, "calls.log"), "utf8"))
+      .trim()
+      .split("\n");
+    expect(calls).toEqual(["10"]);
+  });
+
+  it("dedupes lintMany ids into one lintFiles call", async () => {
+    const files: Record<string, string> = {
+      "custom-eslint.mjs": countingESLintSource,
+    };
+    for (let index = 0; index < 10; index += 1) {
+      files[`src/file-${index}.js`] = "export const value = 1;\n";
+    }
+    const dir = await makeProject(files);
+    const linter = createLinter(
+      getOptions({
+        eslintPath: "./custom-eslint.mjs",
+        include: ["src/**/*.js"],
+      }),
+      {},
+      dir,
+    );
+    const ids = Array.from({ length: 10 }, (_, index) =>
+      normalizePath(path.join(dir, `src/file-${index}.js`)),
+    );
+
+    await linter.lintMany([...ids, ...ids]);
+
+    const calls = (await readFile(path.join(dir, "calls.log"), "utf8"))
+      .trim()
+      .split("\n");
+    expect(calls).toEqual(["10"]);
+  });
+
+  it("pushes one overlay payload for a batch of files", async () => {
+    const dir = await makeProject({
+      "eslint.config.mjs": baseProject["eslint.config.mjs"],
+      "src/a.js": "const unusedA = 1;\n",
+      "src/b.js": "const unusedB = 1;\n",
+    });
+    const payloads: (OverlayPayload | undefined)[] = [];
+    const linter = createLinter(
+      getOptions({
+        cache: false,
+        cwd: dir,
+        include: ["src/**/*.js"],
+      }),
+      {
+        emit: () => {
+          // Output is covered by the dedicated emit tests.
+        },
+        onOverlayPayload: (payload) => payloads.push(payload),
+      },
+      dir,
+    );
+
+    await Promise.all([
+      linter.lint(normalizePath(path.join(dir, "src/a.js"))),
+      linter.lint(normalizePath(path.join(dir, "src/b.js"))),
+    ]);
+
+    expect(payloads).toHaveLength(1);
+    expect(payloads[0]?.results).toHaveLength(2);
+  });
+
+  it("does not push overlay payloads for untracked removals", async () => {
+    const dir = await makeProject(baseProject);
+    const payloads: (OverlayPayload | undefined)[] = [];
+    const linter = createLinter(
+      getOptions({
+        cache: false,
+        cwd: dir,
+        include: ["src/**/*.js"],
+      }),
+      {
+        emit: () => {
+          // Output is covered by the dedicated emit tests.
+        },
+        onOverlayPayload: (payload) => payloads.push(payload),
+      },
+      dir,
+    );
+    const id = normalizePath(path.join(dir, "src/a.js"));
+
+    await linter.lint(id);
+    expect(payloads).toHaveLength(1);
+
+    linter.remove(normalizePath(path.join(dir, "src/missing.js")));
+    expect(payloads).toHaveLength(1);
+
+    linter.remove(id);
+    expect(payloads).toHaveLength(2);
+    expect(payloads[1]).toBeUndefined();
+  });
+
+  it("reuses full-scan results for transforms until invalidated", async () => {
+    const dir = await makeProject(baseProject);
+    const emitted: string[] = [];
+    const linter = createLinter(
+      getOptions({
+        cwd: dir,
+        include: ["src/**/*.js"],
+      }),
+      { emit: ({ formattedText }) => emitted.push(formattedText) },
+      dir,
+    );
+    const id = normalizePath(path.join(dir, "src/a.js"));
+
+    await linter.lintAll();
+    expect(emitted).toHaveLength(1);
+
+    await linter.lint(id);
+    expect(emitted).toHaveLength(1);
+
+    await writeFile(id, "const changedValue = 1;\n");
+    linter.invalidate(id);
+    await linter.lint(id);
+
+    expect(emitted).toHaveLength(2);
+    expect(emitted[1]).toContain("changedValue");
+  });
+
+  it("caches post-fix results after a fixing full scan", async () => {
+    const dir = await makeProject({
+      "eslint.config.mjs":
+        "export default [{ rules: { 'no-console': 'error', semi: ['error', 'always'] } }];\n",
+      "src/a.js": "console.log(1)\n",
+    });
+    const emitted: string[] = [];
+    const linter = createLinter(
+      getOptions({
+        cwd: dir,
+        fix: true,
+        include: ["src/**/*.js"],
+      }),
+      { emit: ({ formattedText }) => emitted.push(formattedText) },
+      dir,
+    );
+    const id = normalizePath(path.join(dir, "src/a.js"));
+
+    await linter.lintAll();
+    expect(await readFile(id, "utf8")).toBe("console.log(1);\n");
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]).toContain("no-console");
+
+    await linter.lint(id);
+    expect(emitted).toHaveLength(1);
+  });
+
   it("reports a real ESLint error through the emit adapter", async () => {
     const dir = await makeProject(baseProject);
     const emitted: string[] = [];

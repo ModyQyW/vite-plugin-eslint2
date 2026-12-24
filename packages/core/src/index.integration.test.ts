@@ -14,11 +14,17 @@ import { build, createLogger, createServer, normalizePath } from "vite";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { WS_OVERLAY_EVENT, WS_RUNTIME_LOADED_EVENT } from "./constants";
 import type ESLintPluginFactory from "./index";
+import { makeCountingESLintSource } from "./test-fixtures";
 
 // The worker path loads `worker.mjs` from next to the built entry, so these tests
 // run the built package. `beforeAll` rebuilds it to keep dist in step with src.
 const coreRoot = path.resolve(import.meta.dirname, "..");
 const distEntry = path.join(coreRoot, "dist", "index.mjs");
+
+const countingESLintSource = makeCountingESLintSource({
+  initLog: "init.log",
+  lintLog: "lint.log",
+});
 
 let ESLintPlugin: typeof ESLintPluginFactory;
 const createdDirs: string[] = [];
@@ -61,6 +67,23 @@ const makeProject = async (files: Record<string, string>) => {
     }),
   );
   return dir;
+};
+
+type BuildWatcher = Extract<Awaited<ReturnType<typeof build>>, { on: unknown }>;
+
+const makeNextBuild = (watcher: BuildWatcher) => () => {
+  const { promise, resolve, reject } = Promise.withResolvers<void>();
+  watcher.on("event", function onEvent(event) {
+    if (event.code === "BUNDLE_END" || event.code === "ERROR") {
+      watcher.off("event", onEvent);
+      if (event.code === "ERROR") {
+        reject(event.error);
+      } else {
+        resolve();
+      }
+    }
+  });
+  return promise;
 };
 
 afterEach(async () => {
@@ -116,6 +139,60 @@ describe("Vite build", () => {
     } finally {
       cwd.mockRestore();
     }
+  });
+
+  it("reuses the linter across watch rebuilds and resets scan caches", async ({
+    onTestFinished,
+  }) => {
+    const root = await makeProject({
+      "eslint.mjs": countingESLintSource,
+      "src/a.js": "export const a = 1;\n",
+    });
+    const entry = path.join(root, "src/a.js");
+    const watcher = await build({
+      build: { rolldownOptions: { input: entry }, watch: {} },
+      configFile: false,
+      logLevel: "silent",
+      plugins: [
+        ESLintPlugin({
+          build: true,
+          cache: false,
+          cwd: root,
+          eslintPath: path.join(root, "eslint.mjs"),
+          include: ["src/**/*.js"],
+          lintDirtyOnly: false,
+          test: true,
+        }),
+      ],
+      root,
+    });
+    if (!("on" in watcher)) {
+      throw new Error("Vite did not start build watch mode");
+    }
+    onTestFinished(() => watcher.close());
+
+    const nextBuild = makeNextBuild(watcher);
+
+    await nextBuild();
+    expect(
+      (await readFile(path.join(root, "init.log"), "utf8")).trim().split("\n"),
+    ).toHaveLength(1);
+    const firstLints = (await readFile(path.join(root, "lint.log"), "utf8"))
+      .trim()
+      .split("\n");
+    expect(firstLints).toHaveLength(1);
+
+    const rebuilt = nextBuild();
+    await writeFile(entry, "export const b = 2;\n");
+    await rebuilt;
+
+    expect(
+      (await readFile(path.join(root, "init.log"), "utf8")).trim().split("\n"),
+    ).toHaveLength(1);
+    const nextLints = (await readFile(path.join(root, "lint.log"), "utf8"))
+      .trim()
+      .split("\n");
+    expect(nextLints.length).toBeGreaterThan(firstLints.length);
   });
 
   it("lints an include pattern outside the root", async () => {
@@ -190,20 +267,7 @@ describe("worker lifecycle", () => {
     }
     onTestFinished(() => watcher.close());
 
-    const nextBuild = () => {
-      const { promise, resolve, reject } = Promise.withResolvers<void>();
-      watcher.on("event", function onEvent(event) {
-        if (event.code === "BUNDLE_END" || event.code === "ERROR") {
-          watcher.off("event", onEvent);
-          if (event.code === "ERROR") {
-            reject(event.error);
-          } else {
-            resolve();
-          }
-        }
-      });
-      return promise;
-    };
+    const nextBuild = makeNextBuild(watcher);
 
     await nextBuild();
     const firstBuild = (await readFile(capture, "utf8")).trim().split("\n");
@@ -217,6 +281,59 @@ describe("worker lifecycle", () => {
       ...firstBuild,
       expect.stringContaining("'third'"),
     ]);
+  });
+
+  it("reuses one worker and ESLint instance across watch rebuilds", async ({
+    onTestFinished,
+  }) => {
+    const root = await makeProject({
+      "eslint.mjs": countingESLintSource,
+      "src/a.js": "export const a = 1;\n",
+    });
+    const entry = path.join(root, "src/a.js");
+    const watcher = await build({
+      build: { rolldownOptions: { input: entry }, watch: {} },
+      configFile: false,
+      logLevel: "silent",
+      plugins: [
+        ESLintPlugin({
+          build: true,
+          cache: false,
+          eslintPath: path.join(root, "eslint.mjs"),
+          include: ["src/**/*.js"],
+          lintInWorker: true,
+          test: true,
+        }),
+      ],
+      root,
+    });
+    if (!("on" in watcher)) {
+      throw new Error("Vite did not start build watch mode");
+    }
+    onTestFinished(() => watcher.close());
+
+    const nextBuild = makeNextBuild(watcher);
+
+    await nextBuild();
+    expect(
+      (await readFile(path.join(root, "init.log"), "utf8")).trim().split("\n"),
+    ).toHaveLength(1);
+    const firstLints = (await readFile(path.join(root, "lint.log"), "utf8"))
+      .trim()
+      .split("\n");
+    expect(firstLints).toHaveLength(1);
+
+    const rebuilt = nextBuild();
+    await writeFile(entry, "export const b = 2;\n");
+    await rebuilt;
+
+    expect(
+      (await readFile(path.join(root, "init.log"), "utf8")).trim().split("\n"),
+    ).toHaveLength(1);
+    const nextLints = (await readFile(path.join(root, "lint.log"), "utf8"))
+      .trim()
+      .split("\n");
+    expect(nextLints.length).toBeGreaterThan(firstLints.length);
   });
 
   it("reports a worker ESLint start failure through the logger", async () => {

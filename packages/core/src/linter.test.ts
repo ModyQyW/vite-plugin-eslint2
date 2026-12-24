@@ -440,11 +440,18 @@ describe("OverlayManager", () => {
       ],
     });
     expect(
-      mgr.remove("/src/sub")?.results.map((result) => result.filePath),
+      mgr.remove("/src/sub").payload?.results.map((result) => result.filePath),
     ).toEqual(["/src/a.ts", "/other/c.ts"]);
     expect(
-      mgr.remove("/src/a.ts")?.results.map((result) => result.filePath),
+      mgr.remove("/src/a.ts").payload?.results.map((result) => result.filePath),
     ).toEqual(["/other/c.ts"]);
-    expect(mgr.remove("/other")).toBeUndefined();
+    expect(mgr.remove("/other")).toEqual({
+      changed: true,
+      payload: undefined,
+    });
+    expect(mgr.remove("/missing")).toEqual({
+      changed: false,
+      payload: undefined,
+    });
   });
 });

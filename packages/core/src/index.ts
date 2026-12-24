@@ -118,6 +118,8 @@ export default function ESLintPlugin(
   let resolvedCommand: "serve" | "build" | undefined;
   // Captured in configResolved; include/exclude and ESLint resolve against it.
   let resolvedRoot: string | undefined;
+  // Build watch keeps one ESLint instance and worker alive between rebuilds.
+  let isWatchMode = false;
   // The `transform` hook filter. Vite and Rolldown read it after
   // `configResolved`, so that hook can replace the patterns for the Vite root.
   // Until then, the patterns resolve against `process.cwd()`, as the linter does
@@ -222,6 +224,15 @@ export default function ESLintPlugin(
     return parts.join(": ");
   };
 
+  const stopWorker = async () => {
+    const currentWorker = worker;
+    if (!currentWorker) {
+      return;
+    }
+    worker = undefined;
+    await currentWorker.terminate();
+  };
+
   // ESLint start failures must reach the terminal even when no lint runs yet.
   const reportError = (error: unknown) => {
     const normalized =
@@ -234,7 +245,7 @@ export default function ESLintPlugin(
     }
   };
 
-  return {
+  const plugin: Vite.Plugin = {
     name: PLUGIN_NAME,
     apply(config, { command }) {
       debug("==== apply hook ====");
@@ -251,6 +262,8 @@ export default function ESLintPlugin(
       // Resolve the logger, command and root early so hooks can use them. Vite
       // 8's Environment type has no `command` field; capture it from the config.
       ({ logger, command: resolvedCommand, root: resolvedRoot } = config);
+      const build = config.build as Vite.BuildOptions | undefined;
+      isWatchMode = Boolean(build?.watch);
       setTransformIdFilter(config.root);
     },
     configureServer(server) {
@@ -260,22 +273,16 @@ export default function ESLintPlugin(
       server.watcher.on("all", (event, file) => {
         const removed = event === "unlink" || event === "unlinkDir";
         if (options.lintInWorker) {
-          if (removed) {
-            worker?.postMessage({
-              type: "remove",
-              id: file,
-            } satisfies WorkerRequest);
-          } else if (!options.lintDirtyOnly) {
-            worker?.postMessage({
-              type: "invalidate",
-              id: file,
-            } satisfies WorkerRequest);
-          }
+          worker?.postMessage(
+            removed
+              ? ({ type: "remove", id: file } satisfies WorkerRequest)
+              : ({ type: "invalidate", id: file } satisfies WorkerRequest),
+          );
           return;
         }
         if (removed) {
           linter?.remove(file);
-        } else if (!options.lintDirtyOnly) {
+        } else {
           linter?.invalidate(file);
         }
       });
@@ -300,45 +307,61 @@ export default function ESLintPlugin(
       debug("==== buildStart hook ====");
       // initialize worker
       if (options.lintInWorker) {
-        if (worker) {
-          return;
+        let currentWorker = worker;
+        if (!currentWorker || currentWorker.threadId === -1) {
+          debug("Initialize worker");
+          currentWorker = new Worker(resolve(__dirname, `worker${ext}`), {
+            workerData: { options: resolvedOptions, root: resolvedRoot },
+            env: getWorkerEnv(),
+          });
+          worker = currentWorker;
+          currentWorker.on("message", (message: WorkerResponse) => {
+            if (message.type === "error") {
+              reportError(deserializeError(message.error));
+              return;
+            }
+            // The runtime can load after this message. `routeOverlayPayload`
+            // keeps the payload and the degrade warning in one place.
+            if (message.type === "overlay-payload") {
+              routeOverlayPayload(message.payload);
+            }
+          });
+          currentWorker.on("error", (error) => {
+            reportError(error);
+            if (worker === currentWorker) {
+              worker = undefined;
+            }
+          });
+          currentWorker.on("exit", () => {
+            if (worker === currentWorker) {
+              worker = undefined;
+            }
+          });
         }
-        debug("Initialize worker");
-        worker = new Worker(resolve(__dirname, `worker${ext}`), {
-          workerData: { options: resolvedOptions, root: resolvedRoot },
-          env: getWorkerEnv(),
-        });
-        worker.on("message", (message: WorkerResponse) => {
-          if (message.type === "error") {
-            reportError(deserializeError(message.error));
-            return;
-          }
-          // The runtime can load after this message. `routeOverlayPayload`
-          // keeps the payload and the degrade warning in one place.
-          if (message.type === "overlay-payload") {
-            routeOverlayPayload(message.payload);
-          }
-        });
-        worker.on("error", reportError);
+        currentWorker.postMessage({ type: "reset" } satisfies WorkerRequest);
         return;
       }
       // initialize linter
-      debug("Initial ESLint");
-      // serve + customOverlay: swap in the logger emit adapter so the native
-      // overlay is replaced. Build mode keeps native context.error, no adapter.
-      const useCustomOverlayInServe =
-        customOverlayEnabled && resolvedCommand === "serve";
-      linter = createLinter(
-        resolvedOptions,
-        {
-          emit: useCustomOverlayInServe ? makeEmit() : undefined,
-          onOverlayPayload: useCustomOverlayInServe
-            ? routeOverlayPayload
-            : undefined,
-          onError: reportError,
-        },
-        resolvedRoot,
-      );
+      if (linter) {
+        linter.reset();
+      } else {
+        debug("Initial ESLint");
+        // serve + customOverlay: swap in the logger emit adapter so the native
+        // overlay is replaced. Build mode keeps native context.error, no adapter.
+        const useCustomOverlayInServe =
+          customOverlayEnabled && resolvedCommand === "serve";
+        linter = createLinter(
+          resolvedOptions,
+          {
+            emit: useCustomOverlayInServe ? makeEmit() : undefined,
+            onOverlayPayload: useCustomOverlayInServe
+              ? routeOverlayPayload
+              : undefined,
+            onError: reportError,
+          },
+          resolvedRoot,
+        );
+      }
       // lint on start if needed
       if (options.lintOnStart) {
         debug("Lint on start");
@@ -397,31 +420,47 @@ export default function ESLintPlugin(
     async buildEnd() {
       debug("==== buildEnd hook ====");
       const currentWorker = worker;
-      if (currentWorker) {
-        try {
-          if (
-            currentWorker.threadId !== -1 &&
-            !(await flushWorker(currentWorker))
-          ) {
-            logger?.warn(
-              `[${PLUGIN_NAME}] the lint worker did not finish within ${WORKER_FLUSH_TIMEOUT_MS / 1000} s. ` +
-                "The plugin stopped it. Some lint results can be missing.",
-            );
-          }
-        } finally {
-          await currentWorker.terminate();
+      if (!currentWorker) {
+        return;
+      }
+      if (currentWorker.threadId === -1) {
+        if (worker === currentWorker) {
           worker = undefined;
         }
+        return;
       }
+      if (await flushWorker(currentWorker)) {
+        return;
+      }
+      logger?.warn(
+        `[${PLUGIN_NAME}] the lint worker did not finish within ${WORKER_FLUSH_TIMEOUT_MS / 1000} s. ` +
+          "The plugin stopped it. Some lint results can be missing.",
+      );
+      if (worker === currentWorker) {
+        worker = undefined;
+      }
+      await currentWorker.terminate();
     },
-    closeBundle() {
+    async closeBundle() {
       // Stop the degrade timer when the server closes.
       if (degradeTimer) {
         clearTimeout(degradeTimer);
         degradeTimer = undefined;
       }
+      if (!isWatchMode) {
+        await stopWorker();
+      }
     },
   };
+  return Object.assign(plugin, {
+    async closeWatcher() {
+      if (degradeTimer) {
+        clearTimeout(degradeTimer);
+        degradeTimer = undefined;
+      }
+      await stopWorker();
+    },
+  });
 }
 
 export type {

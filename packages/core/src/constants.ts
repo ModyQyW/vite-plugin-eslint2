@@ -17,6 +17,9 @@ export const WS_OVERLAY_EVENT = "vite:eslint2:overlay";
 // Virtual module ID for the custom overlay runtime.
 export const RUNTIME_CLIENT_RUNTIME_PATH = "/@vite-plugin-eslint2-runtime";
 
+// Short window that lets concurrent transform ids arrive before one lint call.
+export const LINT_BATCH_WINDOW_MS = 10;
+
 export const COLOR_MAPPING: Record<
   TextType,
   keyof Omit<Colors, "isColorSupported">

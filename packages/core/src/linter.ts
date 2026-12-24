@@ -3,7 +3,13 @@ import { pathToFileURL } from "node:url";
 import pico from "picocolors";
 import type * as Vite from "vite";
 import { createFilter, normalizePath } from "vite";
-import { COLOR_MAPPING, ESLINT_SEVERITY, PLUGIN_NAME } from "./constants";
+import { createBatchScheduler } from "./batch-scheduler";
+import {
+  COLOR_MAPPING,
+  ESLINT_SEVERITY,
+  LINT_BATCH_WINDOW_MS,
+  PLUGIN_NAME,
+} from "./constants";
 import type {
   ESLintConstructorOptions,
   ESLintFormatter,
@@ -18,6 +24,7 @@ import type {
   SeverityOptions,
   TextType,
 } from "./types";
+import { normalizePatterns } from "./utils";
 
 // `context` arrives per call instead of being captured, because Vite runs transform
 // hooks concurrently: a shared context would be overwritten between concurrent
@@ -27,8 +34,11 @@ export interface Linter {
   invalidate: (id: string) => void;
   lint: (id: string, context?: Vite.Rolldown.PluginContext) => Promise<void>;
   lintAll: (context?: Vite.Rolldown.PluginContext) => Promise<void>;
-  /** Drop the overlay entry of a deleted file, or of a deleted directory. */
+  lintMany: (ids: string[]) => Promise<void>;
+  /** Drop the overlay entry and scan cache of a deleted file or directory. */
   remove: (id: string) => void;
+  /** Forget scan caches at the start of a new build. */
+  reset: () => void;
 }
 
 /**
@@ -109,6 +119,9 @@ const isVirtualModule = (id: string) =>
   id.startsWith("virtual:") || id[0] === "\0" || !id.includes("/");
 
 const getFilePath = (id: string) => normalizePath(id).split("?")[0];
+
+const matchesPath = (key: string, path: string) =>
+  key === path || key.startsWith(`${path}/`);
 
 const removeESLintErrorResults = (results: ESLintLintResults) =>
   results.map((result) => {
@@ -302,17 +315,22 @@ export class OverlayManager {
 
   /**
    * Drop the entry of a deleted file. A prefix match also drops every entry
-   * below a deleted directory.
+   * below a deleted directory. `changed` tells the caller whether it must push
+   * the new payload.
    */
-  remove(target: string): OverlayPayload | undefined {
+  remove(target: string): {
+    changed: boolean;
+    payload: OverlayPayload | undefined;
+  } {
     const path = normalizePath(target);
-    const prefix = `${path}/`;
+    let changed = false;
     for (const key of this.files.keys()) {
-      if (key === path || key.startsWith(prefix)) {
+      if (matchesPath(key, path)) {
         this.files.delete(key);
+        changed = true;
       }
     }
-    return this.snapshot();
+    return { changed, payload: changed ? this.snapshot() : undefined };
   }
 
   snapshot(): OverlayPayload | undefined {
@@ -339,8 +357,8 @@ export function createLinter(
   root?: string,
 ): Linter {
   const { plugin, eslint } = resolved;
-  const includePatterns = [plugin.include].flat().filter(Boolean);
-  const excludePatterns = [plugin.exclude].flat().filter(Boolean);
+  const includePatterns = normalizePatterns(plugin.include);
+  const excludePatterns = normalizePatterns(plugin.exclude);
   if (includePatterns.length === 0) {
     const noop = async () => {
       // No files can match, so there is nothing to do.
@@ -349,7 +367,9 @@ export function createLinter(
       invalidate: noop,
       lint: noop,
       lintAll: noop,
+      lintMany: noop,
       remove: noop,
+      reset: noop,
     };
   }
   const filter = createFilter(
@@ -382,13 +402,86 @@ export function createLinter(
   const overlayManager = adapters?.onOverlayPayload
     ? new OverlayManager()
     : undefined;
+  // Files whose latest lint result was already reported by the current scan.
+  // A full scan replaces this set; a file change drops the affected entries.
+  const scannedFiles = new Set<string>();
+
+  const isPendingLint = (id: string) =>
+    filter(id) && !scannedFiles.has(normalizePath(getFilePath(id)));
+
+  const forgetScannedPath = (target: string) => {
+    if (scannedFiles.size === 0) {
+      return;
+    }
+    const [path = ""] = normalizePath(target).split("?");
+    for (const key of scannedFiles) {
+      if (matchesPath(key, path)) {
+        scannedFiles.delete(key);
+      }
+    }
+  };
+
+  const pushOverlay = (
+    lintResults: ESLintLintResults,
+    results: ESLintLintResults,
+    full: boolean,
+  ) => {
+    if (!(overlayManager && adapters?.onOverlayPayload)) {
+      return;
+    }
+    const visible = new Set(results.map((result) => result.filePath));
+    adapters.onOverlayPayload(
+      overlayManager.upsert(
+        {
+          results: [
+            ...buildOverlayPayload(results, plugin).results,
+            ...lintResults
+              .filter((result) => !visible.has(result.filePath))
+              .map((result) => ({ filePath: result.filePath, messages: [] })),
+          ],
+        },
+        full,
+      ),
+    );
+  };
+
+  const reportByFile = async (
+    lintResults: ESLintLintResults,
+    contextsByFile: Map<string, Vite.Rolldown.PluginContext | undefined>,
+  ) => {
+    await Promise.all(
+      lintResults.map(async (result) => {
+        const file = filterResults([result], plugin);
+        if (file.results.length === 0) {
+          return;
+        }
+        await report(
+          file.results,
+          formatter,
+          file.textType,
+          contextsByFile.get(normalizePath(result.filePath)),
+          adapters?.emit,
+        );
+      }),
+    );
+  };
+
+  const rememberScanned = (lintResults: ESLintLintResults, full: boolean) => {
+    if (full) {
+      scannedFiles.clear();
+    }
+    for (const result of lintResults) {
+      scannedFiles.add(normalizePath(result.filePath));
+    }
+  };
 
   const lintFiles = async (
     files: FilterPattern,
     context?: Vite.Rolldown.PluginContext,
     full = false,
+    contextsByFile?: Map<string, Vite.Rolldown.PluginContext | undefined>,
   ) => {
-    const patterns = [files].flat().filter((pattern) => pattern.length > 0);
+    const patterns = normalizePatterns(files);
     if (patterns.length === 0) {
       return;
     }
@@ -400,7 +493,7 @@ export function createLinter(
       (result) => filter(result.filePath),
     );
     // A file scan with no result changes nothing. A full scan with no result
-    // continues, because it must clear the overlay table.
+    // continues, because it must clear the overlay table and the scan cache.
     if (lintResults.length === 0 && !full) {
       return;
     }
@@ -411,27 +504,15 @@ export function createLinter(
     // Update the overlay for every file in this scan. A file that no longer
     // reports must lose its old entry, even when another file still reports.
     // A full scan replaces the table, so the entry of a deleted file goes away.
-    if (overlayManager && adapters?.onOverlayPayload) {
-      const visible = new Set(results.map((result) => result.filePath));
-      adapters.onOverlayPayload(
-        overlayManager.upsert(
-          {
-            results: [
-              ...buildOverlayPayload(results, plugin).results,
-              ...lintResults
-                .filter((result) => !visible.has(result.filePath))
-                .map((result) => ({ filePath: result.filePath, messages: [] })),
-            ],
-          },
-          full,
-        ),
-      );
+    pushOverlay(lintResults, results, full);
+    if (contextsByFile) {
+      // A batch from concurrent transform hooks reports each file through the
+      // PluginContext of the module that requested it.
+      await reportByFile(lintResults, contextsByFile);
+    } else if (results.length > 0) {
+      await report(results, formatter, textType, context, adapters?.emit);
     }
-    // No problem left in these files: nothing to report.
-    if (results.length === 0) {
-      return;
-    }
-    return report(results, formatter, textType, context, adapters?.emit);
+    rememberScanned(lintResults, full);
   };
 
   let lintAllPromise: Promise<void> | undefined;
@@ -443,31 +524,166 @@ export function createLinter(
     return lintAllPromise;
   };
 
+  interface PendingLintCall {
+    context?: Vite.Rolldown.PluginContext;
+    id: string;
+    reject: (error: unknown) => void;
+    resolve: () => void;
+  }
+  const pendingLints: PendingLintCall[] = [];
+
+  const isIgnored = (id: string) =>
+    shouldIgnoreModule(id, filter, eslintInstance);
+
+  const partitionIgnored = async <T>(
+    items: T[],
+    getId: (item: T) => string,
+  ) => {
+    const checks = await Promise.all(
+      items.map(async (item) => ({
+        item,
+        ignored: await isIgnored(getId(item)),
+      })),
+    );
+    const ignored: T[] = [];
+    const kept: T[] = [];
+    for (const check of checks) {
+      (check.ignored ? ignored : kept).push(check.item);
+    }
+    return { ignored, kept };
+  };
+
+  const groupLintCalls = (calls: PendingLintCall[]) => {
+    const files: string[] = [];
+    const contextsByFile = new Map<
+      string,
+      Vite.Rolldown.PluginContext | undefined
+    >();
+    for (const call of calls) {
+      const filePath = normalizePath(getFilePath(call.id));
+      if (contextsByFile.has(filePath)) {
+        continue;
+      }
+      contextsByFile.set(filePath, call.context);
+      files.push(filePath);
+    }
+    return { contextsByFile, files };
+  };
+
+  const runLintBatch = async (calls: PendingLintCall[]) => {
+    const active = calls.filter((call) => {
+      if (isPendingLint(call.id)) {
+        return true;
+      }
+      call.resolve();
+      return false;
+    });
+    if (active.length === 0) {
+      return;
+    }
+    try {
+      await ready;
+      const { ignored, kept } = await partitionIgnored(
+        active,
+        (call) => call.id,
+      );
+      for (const call of ignored) {
+        call.resolve();
+      }
+      const { contextsByFile, files } = groupLintCalls(kept);
+      if (files.length === 0) {
+        return;
+      }
+      await lintFiles(files, undefined, false, contextsByFile);
+      for (const call of kept) {
+        call.resolve();
+      }
+    } catch (error) {
+      for (const call of active) {
+        call.reject(error);
+      }
+    }
+  };
+
+  const flushPendingLints = () => {
+    if (pendingLints.length === 0) {
+      return;
+    }
+    const calls = pendingLints.splice(0);
+    void runLintBatch(calls);
+  };
+  const lintBatchScheduler = createBatchScheduler(
+    LINT_BATCH_WINDOW_MS,
+    flushPendingLints,
+  );
+
+  const lintMany = async (ids: string[]) => {
+    const candidates = ids.filter(isPendingLint);
+    if (candidates.length === 0) {
+      return;
+    }
+    await ready;
+    const { kept } = await partitionIgnored(candidates, (id) => id);
+    if (!plugin.lintDirtyOnly) {
+      if (kept.length > 0) {
+        await lintAll();
+      }
+      return;
+    }
+    const files = [
+      ...new Set(kept.map((id) => normalizePath(getFilePath(id)))),
+    ];
+    if (files.length === 0) {
+      return;
+    }
+    await lintFiles(files, undefined, false);
+  };
+
   return {
     invalidate: (id) => {
+      forgetScannedPath(id);
       if (filter(id)) {
         lintAllPromise = undefined;
       }
     },
-    lint: async (id, context) => {
-      if (!filter(id)) {
-        return;
+    lint: (id, context) => {
+      if (!isPendingLint(id)) {
+        return Promise.resolve();
       }
-      await ready;
-      if (await shouldIgnoreModule(id, filter, eslintInstance)) {
-        return;
+      if (!plugin.lintDirtyOnly) {
+        return (async () => {
+          await ready;
+          if (await isIgnored(id)) {
+            return;
+          }
+          await lintAll(context);
+        })();
       }
-      if (plugin.lintDirtyOnly) {
-        return lintFiles(getFilePath(id), context);
-      }
-      return lintAll(context);
+      return new Promise<void>((resolveLint, rejectLint) => {
+        pendingLints.push({
+          id,
+          context,
+          resolve: resolveLint,
+          reject: rejectLint,
+        });
+        lintBatchScheduler.schedule();
+      });
     },
     lintAll,
+    lintMany,
     remove: (id) => {
+      forgetScannedPath(id);
       if (!(overlayManager && adapters?.onOverlayPayload)) {
         return;
       }
-      adapters.onOverlayPayload(overlayManager.remove(id));
+      const removed = overlayManager.remove(id);
+      if (removed.changed) {
+        adapters.onOverlayPayload(removed.payload);
+      }
+    },
+    reset: () => {
+      lintAllPromise = undefined;
+      scannedFiles.clear();
     },
   };
 }

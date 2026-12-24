@@ -30,7 +30,7 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    *
    * Environments without a DOM entry (mini-programs, SSR, headless tests) do not load the runtime. No overlay appears in these environments. If the server returns an HTML entry and the runtime does not ping within the grace window, the plugin warns one time. It then writes to the terminal only.
    *
-   * The panel follows the current results. A file that no longer reports a problem leaves the panel. A deleted file also leaves the panel.
+   * The panel follows the current results. A file that no longer reports a problem leaves the panel. A deleted file also leaves the panel. The panel keeps its scroll position when results update.
    *
    * - `false`: keep Vite's native overlay. No overlay in worker mode.
    * - `true`: custom overlay, default styling.
@@ -46,7 +46,7 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    *
    * 没有 DOM 入口的环境（小程序、SSR、无头测试）不会加载运行时，也就没有遮罩层。如果服务端返回了 HTML 入口，但运行时在宽限期内没有 ping，插件会警告一次，然后只往终端输出。
    *
-   * 面板跟随当前结果。文件不再报告问题后，面板会移除该文件。文件被删除后，面板也会移除它。
+   * 面板跟随当前结果。文件不再报告问题后，面板会移除该文件。文件被删除后，面板也会移除它。结果更新时保留面板的滚动位置。
    *
    * - `false`：保留 Vite 原生遮罩。worker 模式下没有遮罩。
    * - `true`：自定义遮罩，默认样式。
@@ -74,9 +74,9 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    */
   emitError: boolean;
   /**
-   * Report errors as warnings. Handy while prototyping.
+   * Report errors as warnings. Handy while prototyping. This flips the output channel only; the formatter still prints the original severity. When `emitWarningAsError` is on too, a promoted warning still counts as an error for the output channel.
    *
-   * 把错误当警告输出。写原型的时候有用。
+   * 把错误当警告输出。写原型的时候有用。只翻转输出通道，格式化器仍打印原始级别。同时打开 `emitWarningAsError` 时，被提升的警告仍会让输出通道按错误处理。
    *
    * @default false
    */
@@ -90,9 +90,9 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    */
   emitWarning: boolean;
   /**
-   * Report warnings as errors.
+   * Report warnings as errors. This flips the output channel only; the formatter still prints the original severity. When `emitErrorAsWarning` is on too, an error that was not flipped still counts as an error for the output channel.
    *
-   * 把警告当错误输出。
+   * 把警告当错误输出。只翻转输出通道，格式化器仍打印原始级别。同时打开 `emitErrorAsWarning` 时，没有被翻转的错误仍会让输出通道按错误处理。
    *
    * @default false
    */
@@ -102,7 +102,11 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    *
    * Point it at another module that exports the same API to lint with a wrapped ESLint. It must export `ESLint` or `loadESLint`.
    *
+   * A bare package name or `file:` URL is used as is. Relative and absolute paths resolve against the Vite root.
+   *
    * 指向另一个导出同样 API 的模块，就能用包装过的 ESLint 校验。该模块要导出 `ESLint` 或 `loadESLint`。
+   *
+   * 裸包名和 `file:` URL 原样使用。相对路径和绝对路径按 Vite 的 root 解析。
    *
    * @default "eslint"
    */
@@ -114,7 +118,7 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    *
    * Patterns resolve against Vite's root.
    *
-   * Patterns use [Picomatch 4](https://github.com/micromatch/picomatch/tree/4.0.7) syntax.
+   * Patterns use [Picomatch 4](https://github.com/micromatch/picomatch/tree/4.0.7) syntax and match the complete path. To exclude a directory, write `dist/**`; a bare directory name such as `dist` matches only that path.
    *
    * With `lintOnStart` on or `lintDirtyOnly` off, the value is not passed to ESLint; put the patterns into `include` instead. It still decides which results get reported and fixed.
    *
@@ -124,7 +128,7 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    *
    * 模式按 Vite 的 root 解析。
    *
-   * 模式使用 [Picomatch 4](https://github.com/micromatch/picomatch/tree/4.0.7) 语法。
+   * 模式使用 [Picomatch 4](https://github.com/micromatch/picomatch/tree/4.0.7) 语法，匹配完整路径。要排除目录，请写 `dist/**`；只写目录名 `dist` 只匹配这个路径本身。
    *
    * 打开 `lintOnStart` 或关掉 `lintDirtyOnly` 后，这个值不会传给 ESLint，把模式写进 `include` 里。它照样决定哪些结果会上报、会被修复。
    */
@@ -150,6 +154,8 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    *
    * Do not start a pattern with `!`. Negated patterns are not supported here; use `exclude`.
    *
+   * Empty strings are ignored. If no pattern remains, the plugin lints nothing, even with `lintOnStart` on or `lintDirtyOnly` off.
+   *
    * 要校验的文件。除非 `include` 和 `exclude` 的范围有重合，一般不用改。
    *
    * 模式按 Vite 的 root 解析。ESLint 的 `cwd` 默认就是这个 root，除非你自己设了 `cwd`。
@@ -161,6 +167,8 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    * - 无论哪种模式，插件都会在上报或写入修复前过滤结果。
    *
    * 不要在模式开头使用 `!`。这里不支持否定模式，请改用 `exclude`。
+   *
+   * 空字符串会被忽略。如果最后没有任何模式，插件不校验任何文件，即使打开了 `lintOnStart` 或关掉了 `lintDirtyOnly`。
    */
   include: FilterPattern;
   /**
@@ -168,9 +176,13 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    *
    * When off, lint the entire project once per build. In dev, the first matching transform after a matching file changes scans again. Results that match `exclude` are dropped before fixes run.
    *
+   * Concurrent transforms are batched into one `lintFiles` call. With `lintOnStart` on, the full-scan results are reused until a file changes.
+   *
    * `buildStart` 之外，只校验改过、且没有被 `exclude` 匹配到的文件。
    *
    * 关掉后，每次构建只扫描一次全项目。开发模式下，匹配的文件变化后，第一次匹配的 transform 会重新扫描。匹配 `exclude` 的结果会在应用修复前丢弃。
+   *
+   * 并发 transform 会合并成一次 `lintFiles` 调用。打开 `lintOnStart` 时，全量扫描的结果会一直复用，直到文件变化。
    *
    * @default true
    */
@@ -180,7 +192,7 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    *
    * Vite builds faster this way. The trade-off: no error overlay, and the build is not stopped even when the terminal shows errors.
    *
-   * The build waits for the worker to finish its lint jobs before it stops the worker. The wait is limited to 120 s. After that, the plugin stops the worker and warns that results can be missing.
+   * Concurrent transform ids are batched in a short window and linted in one `lintFiles` call. The build waits for the worker to finish its lint jobs before it stops the worker. The wait is limited to 120 s. After that, the plugin stops the worker and warns that results can be missing. In watch mode the worker stays alive across rebuilds and stops when the watcher closes.
    *
    * [@nabla/vite-plugin-eslint](https://github.com/nabla/vite-plugin-eslint) and [vite-plugin-checker](https://github.com/fi3ework/vite-plugin-checker) work along the same lines. The former lints in a worker only. The latter shows errors and warnings in the browser.
    *
@@ -188,7 +200,7 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    *
    * 这样 Vite 构建更快，代价是没有错误遮罩，终端里报错时构建也不会停。
    *
-   * 构建收尾时会等 worker 跑完手头的校验任务再停掉它，最多等 120 秒。超过这个时间，插件会停掉 worker，并警告说可能有结果缺失。
+   * 短时间内到达的并发 transform ID 会合并成一次 `lintFiles` 调用。构建收尾时会等 worker 跑完手头的校验任务再停掉它，最多等 120 秒。超过这个时间，插件会停掉 worker，并警告说可能有结果缺失。watch 模式下 worker 会跨构建复用，等到 watcher 关闭时再停掉。
    *
    * [@nabla/vite-plugin-eslint](https://github.com/nabla/vite-plugin-eslint) 和 [vite-plugin-checker](https://github.com/fi3ework/vite-plugin-checker) 是同样的思路。前者只能在 worker 里校验。后者能把错误和警告显示在浏览器里。
    *
@@ -196,11 +208,15 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    */
   lintInWorker: boolean;
   /**
-   * Lint the files matched by `include` once, in `buildStart`, to catch problems early.
+   * Lint the files matched by `include` once, in `buildStart`, to catch problems early. Runs in both `serve` and `build`.
+   *
+   * The scan results are reused by later transforms until a file changes, so each problem is reported once. With `fix: true`, the cache holds the post-fix results.
    *
    * Without a warm cache and with `lintInWorker` off, this makes the first Vite startup noticeably slower.
    *
-   * 在 `buildStart` 里按 `include` 校验一遍，早点发现问题。
+   * 在 `buildStart` 里按 `include` 校验一遍，早点发现问题。`serve` 和 `build` 下都会运行。
+   *
+   * 后续 transform 会复用这次扫描的结果，直到文件变化，所以每个问题只输出一次。打开 `fix: true` 时，缓存的是修复后的结果。
    *
    * 没有缓存又没开 `lintInWorker` 时，Vite 第一次启动会明显变慢。
    *
@@ -320,6 +336,7 @@ export interface OverlayPayload {
 
 export type WorkerRequest =
   | { type: "flush" }
+  | { type: "reset" }
   | { type: "invalidate" | "lint" | "remove"; id: string };
 
 export type WorkerResponse =
