@@ -1,4 +1,5 @@
 import type * as ESLint from "eslint";
+import type { SerializedError } from "./serialized-error";
 
 export type FilterPattern = string | string[];
 export type Filter = (id: string) => boolean;
@@ -325,7 +326,7 @@ export type WorkerRequest =
   | { type: "invalidate" | "lint" | "remove"; id: string };
 
 export type WorkerResponse =
-  | { type: "error"; message: string }
+  | { type: "error"; error: SerializedError }
   | { type: "flushed" }
   | { type: "overlay-payload"; payload: OverlayPayload | undefined };
 

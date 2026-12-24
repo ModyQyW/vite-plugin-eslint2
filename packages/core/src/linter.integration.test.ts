@@ -151,6 +151,84 @@ describe("createLinter integration", () => {
     expect(emitted.join("\n")).toContain("no-unused-vars");
   });
 
+  it("skips every kind of work for an empty include", async () => {
+    const dir = await makeProject({
+      "eslint.config.mjs":
+        "export default [{ rules: { semi: ['error', 'always'] } }];\n",
+      "src/a.js": "const value = 1\nexport { value }\n",
+    });
+    const emitted: string[] = [];
+    const errors: unknown[] = [];
+    const linter = createLinter(
+      getOptions({
+        cwd: dir,
+        fix: true,
+        include: [],
+      }),
+      {
+        emit: ({ formattedText }) => emitted.push(formattedText),
+        onError: (error) => errors.push(error),
+      },
+      dir,
+    );
+
+    const id = normalizePath(path.join(dir, "src/a.js"));
+    await linter.lint(id);
+    await linter.lintAll();
+
+    expect(emitted).toHaveLength(0);
+    expect(errors).toHaveLength(0);
+    expect(await readFile(id, "utf8")).toBe(
+      "const value = 1\nexport { value }\n",
+    );
+  });
+
+  it("resolves a relative eslintPath against the Vite root", async () => {
+    const dir = await makeProject({
+      "custom-eslint.mjs": [
+        "export class ESLint {",
+        "  async isPathIgnored() { return false; }",
+        "  async lintFiles(files) {",
+        "    const paths = Array.isArray(files) ? files : [files];",
+        "    return paths.map((filePath) => ({",
+        "      filePath,",
+        "      messages: [{ line: 1, column: 1, severity: 2, ruleId: 'test/relative', message: 'relative eslintPath works' }],",
+        "      suppressedMessages: [],",
+        "      errorCount: 1,",
+        "      fatalErrorCount: 0,",
+        "      warningCount: 0,",
+        "      fixableErrorCount: 0,",
+        "      fixableWarningCount: 0,",
+        "    }));",
+        "  }",
+        "  async loadFormatter() {",
+        "    return { format: async (results) => results.flatMap((result) => result.messages.map((message) => message.message)).join('\\n') };",
+        "  }",
+        "  static async outputFixes() {}",
+        "}",
+      ].join("\n"),
+      "src/a.js": "export const a = 1;\n",
+    });
+    const emitted: string[] = [];
+    const errors: unknown[] = [];
+    const linter = createLinter(
+      getOptions({
+        eslintPath: "./custom-eslint.mjs",
+        include: ["src/**/*.js"],
+      }),
+      {
+        emit: ({ formattedText }) => emitted.push(formattedText),
+        onError: (error) => errors.push(error),
+      },
+      dir,
+    );
+
+    await linter.lint(normalizePath(path.join(dir, "src/a.js")));
+
+    expect(errors).toEqual([]);
+    expect(emitted.join("\n")).toContain("relative eslintPath works");
+  });
+
   it("drops excluded results and does not fix excluded files", async () => {
     const dir = await makeProject({
       "eslint.config.mjs":
@@ -162,9 +240,9 @@ describe("createLinter integration", () => {
     const linter = createLinter(
       getOptions({
         cwd: dir,
-        exclude: [normalizePath(path.join(dir, "src/generated/**"))],
+        exclude: ["src/generated/**"],
         fix: true,
-        include: [normalizePath(path.join(dir, "src/**/*.js"))],
+        include: ["src/**/*.js"],
         lintDirtyOnly: false,
       }),
       { emit: ({ formattedText }) => emitted.push(formattedText) },

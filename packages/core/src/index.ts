@@ -13,6 +13,7 @@ import {
 } from "./constants";
 import type { EmitFn, Linter } from "./linter";
 import { createLinter } from "./linter";
+import { deserializeError } from "./serialized-error";
 import type {
   CustomOverlayOptions,
   ESLintPluginUserOptions,
@@ -207,16 +208,29 @@ export default function ESLintPlugin(
       console.log(formattedText);
     };
 
+  // Vite's logger prints only the message string, so append the cause chain
+  // here or a wrapped ESLint start failure hides the useful part.
+  const formatErrorMessage = (error: Error): string => {
+    const parts = [error.message];
+    const seen = new Set<unknown>([error]);
+    let cause: unknown = error.cause;
+    while (cause !== undefined && parts.length < 5 && !seen.has(cause)) {
+      seen.add(cause);
+      parts.push(cause instanceof Error ? cause.message : String(cause));
+      cause = cause instanceof Error ? cause.cause : undefined;
+    }
+    return parts.join(": ");
+  };
+
   // ESLint start failures must reach the terminal even when no lint runs yet.
   const reportError = (error: unknown) => {
     const normalized =
       error instanceof Error ? error : new Error(String(error));
+    const message = `[${PLUGIN_NAME}] ${formatErrorMessage(normalized)}`;
     if (logger) {
-      logger.error(`[${PLUGIN_NAME}] ${normalized.message}`, {
-        error: normalized,
-      });
+      logger.error(message, { error: normalized });
     } else {
-      console.error(`[${PLUGIN_NAME}] ${normalized.message}`, normalized);
+      console.error(message, normalized);
     }
   };
 
@@ -296,7 +310,7 @@ export default function ESLintPlugin(
         });
         worker.on("message", (message: WorkerResponse) => {
           if (message.type === "error") {
-            reportError(new Error(message.message));
+            reportError(deserializeError(message.error));
             return;
           }
           // The runtime can load after this message. `routeOverlayPayload`

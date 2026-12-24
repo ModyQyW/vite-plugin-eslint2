@@ -1,4 +1,5 @@
-import { resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import pico from "picocolors";
 import type * as Vite from "vite";
 import { createFilter, normalizePath } from "vite";
@@ -57,7 +58,7 @@ const initializeESLint = async (
 ) => {
   const { eslintPath, formatter } = plugin;
   try {
-    const _module = await import(eslintPath);
+    const _module = await import(resolveESLintPath(eslintPath, root));
     const module = interopDefault(_module);
     const ESLintClass = module.loadESLint
       ? await module.loadESLint()
@@ -199,13 +200,17 @@ export const filterResults = (
     filtered = removeESLintWarningResults(filtered);
   }
   filtered = filterESLintLintResults(filtered);
-  let textType: TextType;
-  if (filtered.some((result) => result.errorCount > 0)) {
-    textType = options.emitErrorAsWarning ? "warning" : "error";
-  } else {
-    textType = options.emitWarningAsError ? "error" : "warning";
-  }
-  return { results: filtered, textType };
+  // An ESLint error stays an error unless flipped; an ESLint warning becomes an
+  // error when emitWarningAsError is on. Both flips can be active at once.
+  const hasEffectiveError = filtered.some(
+    (result) =>
+      (result.errorCount > 0 && !options.emitErrorAsWarning) ||
+      (result.warningCount > 0 && options.emitWarningAsError),
+  );
+  return {
+    results: filtered,
+    textType: hasEffectiveError ? "error" : "warning",
+  };
 };
 
 // Format the filtered results and hand them to the adapter, or to the legacy path.
@@ -323,6 +328,19 @@ export function createLinter(
   root?: string,
 ): Linter {
   const { plugin, eslint } = resolved;
+  const includePatterns = [plugin.include].flat().filter(Boolean);
+  const excludePatterns = [plugin.exclude].flat().filter(Boolean);
+  if (includePatterns.length === 0) {
+    const noop = async () => {
+      // No files can match, so there is nothing to do.
+    };
+    return {
+      invalidate: noop,
+      lint: noop,
+      lintAll: noop,
+      remove: noop,
+    };
+  }
   const filter = createFilter(
     plugin.include,
     plugin.exclude,
@@ -361,11 +379,15 @@ export function createLinter(
     context?: Vite.Rolldown.PluginContext,
     full = false,
   ) => {
+    const patterns = [files].flat().filter((pattern) => pattern.length > 0);
+    if (patterns.length === 0) {
+      return;
+    }
     await ready;
     // `exclude` never reaches ESLint.
     // Drop an excluded result before a fix runs: an excluded file must not be
     // reported and must not be rewritten.
-    const lintResults = (await eslintInstance.lintFiles(files)).filter(
+    const lintResults = (await eslintInstance.lintFiles(patterns)).filter(
       (result) => filter(result.filePath),
     );
     // A file scan with no result changes nothing. A full scan with no result
@@ -419,6 +441,9 @@ export function createLinter(
       }
     },
     lint: async (id, context) => {
+      if (!filter(id)) {
+        return;
+      }
       await ready;
       if (await shouldIgnoreModule(id, filter, eslintInstance)) {
         return;

@@ -170,6 +170,34 @@ describe("filterResults", () => {
     });
     expect(textType).toBe("error");
   });
+
+  it("uses promoted warnings when both severity flips are on", () => {
+    const results: ESLintLintResults = [
+      makeResult({
+        messages: [errorMsg, warningMsg],
+        errorCount: 1,
+        warningCount: 1,
+      }),
+    ];
+    const { textType } = filterResults(results, {
+      ...baseOptions,
+      emitErrorAsWarning: true,
+      emitWarningAsError: true,
+    });
+    expect(textType).toBe("error");
+  });
+
+  it("keeps flipped errors as warnings when both flips are on", () => {
+    const results: ESLintLintResults = [
+      makeResult({ messages: [errorMsg], errorCount: 1 }),
+    ];
+    const { textType } = filterResults(results, {
+      ...baseOptions,
+      emitErrorAsWarning: true,
+      emitWarningAsError: true,
+    });
+    expect(textType).toBe("warning");
+  });
 });
 
 describe("buildOverlayPayload", () => {

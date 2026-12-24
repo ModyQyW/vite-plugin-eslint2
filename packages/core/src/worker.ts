@@ -3,6 +3,7 @@ import { createDebug } from "obug";
 import { PLUGIN_NAME } from "./constants";
 import type { OverlayPayloadSink } from "./linter";
 import { createLinter } from "./linter";
+import { serializeError } from "./serialized-error";
 import type {
   ResolvedOptions,
   WorkerRequest,
@@ -12,7 +13,7 @@ import type {
 const debug = createDebug(`${PLUGIN_NAME}:worker`);
 
 const options = workerData.options as ResolvedOptions;
-const plugin = options.plugin;
+const { plugin } = options;
 const root = workerData.root as string | undefined;
 
 // Errors reach the main thread, which owns the logger. A failed ESLint start
@@ -23,8 +24,10 @@ const postError = (error: unknown) => {
     return;
   }
   lastError = error;
-  const message = error instanceof Error ? error.message : String(error);
-  parentPort?.postMessage({ type: "error", message } satisfies WorkerResponse);
+  parentPort?.postMessage({
+    type: "error",
+    error: serializeError(error),
+  } satisfies WorkerResponse);
 };
 
 // With the custom overlay on, the structured payload goes to the main thread over

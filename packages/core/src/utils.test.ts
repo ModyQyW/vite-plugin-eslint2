@@ -21,6 +21,9 @@ const hookFilter = (patterns: string | string[]) => {
   return (id: string) => regexps.some((regexp) => regexp.test(id));
 };
 
+const matchesAny = (patterns: string | string[], id: string) =>
+  toRootFilterRegExps(patterns, root).some((regexp) => regexp.test(id));
+
 describe("getOptions", () => {
   it("keeps plugin options out of the ESLint constructor options", () => {
     const { plugin, eslint } = getOptions({
@@ -30,9 +33,28 @@ describe("getOptions", () => {
       lintInWorker: true,
     });
 
-    expect(plugin.include).toBe("src/**/*.ts");
+    expect(plugin.include).toEqual(["src/**/*.ts"]);
     expect(plugin.lintInWorker).toBe(true);
     expect(eslint).toEqual({ cache: false, fix: true });
+  });
+
+  it("excludes nested node_modules with the default exclude", () => {
+    const { plugin } = getOptions({});
+
+    expect(plugin.exclude).toEqual(["**/node_modules/**"]);
+    const linterFilter = createFilter("**/*.ts", plugin.exclude, {
+      resolve: root,
+    });
+    expect(linterFilter(`${root}/node_modules/pkg/a.ts`)).toBe(false);
+    expect(matchesAny(plugin.exclude, `${root}/node_modules/pkg/a.ts`)).toBe(
+      true,
+    );
+  });
+
+  it("drops empty include patterns", () => {
+    const { plugin } = getOptions({ include: ["", "src/**/*.ts", ""] });
+
+    expect(plugin.include).toEqual(["src/**/*.ts"]);
   });
 });
 
@@ -50,6 +72,11 @@ describe("toRootFilterRegExps", () => {
     const linterFilter = createFilter(pattern, null, { resolve: root });
     const accepted = ids.filter((id) => linterFilter(id));
     expect(ids.filter(hookFilter(pattern))).toEqual(accepted);
+  });
+
+  it("matches nothing for an empty pattern list", () => {
+    expect(matchesAny([], `${root}/src/a.ts`)).toBe(false);
+    expect(matchesAny("", `${root}/src/a.ts`)).toBe(false);
   });
 
   it("does not select a dependency file for a source pattern", () => {

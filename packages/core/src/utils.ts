@@ -7,6 +7,12 @@ import type {
   ResolvedOptions,
 } from "./types";
 
+const DEFAULT_INCLUDE = ["src/**/*.{js,jsx,ts,tsx,vue,svelte}"];
+const DEFAULT_EXCLUDE = ["**/node_modules/**"];
+
+const normalizePatterns = (patterns: FilterPattern): string[] =>
+  [patterns].flat().filter((pattern) => pattern.length > 0);
+
 export const getOptions = ({
   test,
   dev,
@@ -30,8 +36,8 @@ export const getOptions = ({
     test: test ?? false,
     dev: dev ?? true,
     build: build ?? false,
-    include: include ?? ["src/**/*.{js,jsx,ts,tsx,vue,svelte}"],
-    exclude: exclude ?? ["node_modules", "virtual:"],
+    include: normalizePatterns(include ?? DEFAULT_INCLUDE),
+    exclude: normalizePatterns(exclude ?? DEFAULT_EXCLUDE),
     eslintPath: eslintPath ?? "eslint",
     formatter: formatter ?? "stylish",
     lintInWorker: lintInWorker ?? false,
@@ -53,26 +59,32 @@ export const getOptions = ({
 // pattern, so that the root path is not read as glob syntax.
 const GLOB_SYNTAX = /[-^$*+?.()|[\]{}]/gu;
 
+// Matches no id. An empty include pattern list must select nothing, while Vite's
+// hook filter reads an empty include list as "no restriction".
+const NEVER_MATCH = /(?!)/u;
+
 /**
- * Build the RegExps that Vite's `createFilter` builds for the same patterns and
- * root. Use them in the `transform` hook filter.
+ * Build the RegExps for the `transform` hook filter. Empty patterns are dropped;
+ * an empty list selects nothing.
  *
- * The hook filter then accepts exactly the modules that the linter filter
- * accepts. A plain string pattern does not do that, because Vite resolves it
- * against `process.cwd()`.
+ * The hook filter then accepts the same modules that the linter filter accepts.
+ * A plain string pattern does not do that, because Vite resolves it against
+ * `process.cwd()`.
  *
- * Keep this function in step with `getMatcherString` in Vite's `createFilter`.
+ * Keep this function in step with Vite's `createFilter`.
  */
 export const toRootFilterRegExps = (patterns: FilterPattern, root: string) => {
+  const normalized = normalizePatterns(patterns);
+  if (normalized.length === 0) {
+    return [NEVER_MATCH];
+  }
   const base = normalizePath(resolve(root)).replace(GLOB_SYNTAX, "\\$&");
-  return [patterns]
-    .flat()
-    .map((pattern) =>
-      picomatch.makeRe(
-        isAbsolute(pattern) || pattern.startsWith("**")
-          ? normalizePath(pattern)
-          : posix.join(base, normalizePath(pattern)),
-        { dot: true },
-      ),
-    );
+  return normalized.map((pattern) =>
+    picomatch.makeRe(
+      isAbsolute(pattern) || pattern.startsWith("**")
+        ? normalizePath(pattern)
+        : posix.join(base, normalizePath(pattern)),
+      { dot: true },
+    ),
+  );
 };

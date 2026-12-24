@@ -244,11 +244,13 @@ describe("worker lifecycle", () => {
       root: dir,
     });
 
-    // The start failure rejects every lint with the same error. Report it once.
+    // The start failure rejects every lint with the same error. Report it once,
+    // and keep the underlying cause visible.
     const startFailures = errors.mock.calls.filter(([message]) =>
       String(message).includes("Failed to initialize ESLint"),
     );
     expect(startFailures).toHaveLength(1);
+    expect(String(startFailures[0]?.[0])).toContain("missing-eslint.mjs");
   });
 });
 
