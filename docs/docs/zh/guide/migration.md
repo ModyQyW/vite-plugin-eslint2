@@ -51,7 +51,7 @@ npm install vite-plugin-eslint2 -D
 | `cache`         | ESLint 的默认值 `false`                                                     | `true`                                    |
 | `cacheLocation` | Vite `cacheDir` 里的 `.eslintcache`                                         | ESLint `cwd` 里的 `.eslintcache`          |
 | `include`       | `['**/*.js', '**/*.jsx', '**/*.ts', '**/*.tsx', '**/*.vue', '**/*.svelte']` | `['src/**/*.{js,jsx,ts,tsx,vue,svelte}']` |
-| `exclude`       | `['**/node_modules/**']`                                                    | `['node_modules', 'virtual:']`            |
+| `exclude`       | `['**/node_modules/**']`                                                    | `['**/node_modules/**']`                  |
 
 源码不在 `src` 里时，设置 `include`。把 `.eslintcache` 加进 `.gitignore`。
 

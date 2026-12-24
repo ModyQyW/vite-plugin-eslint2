@@ -51,7 +51,7 @@ Do not install `@types/eslint`. ESLint 10 ships its own types.
 | `cache`         | ESLint's default, `false`                                                   | `true`                                    |
 | `cacheLocation` | `.eslintcache` in Vite's `cacheDir`                                         | `.eslintcache` in the ESLint `cwd`        |
 | `include`       | `['**/*.js', '**/*.jsx', '**/*.ts', '**/*.tsx', '**/*.vue', '**/*.svelte']` | `['src/**/*.{js,jsx,ts,tsx,vue,svelte}']` |
-| `exclude`       | `['**/node_modules/**']`                                                    | `['node_modules', 'virtual:']`            |
+| `exclude`       | `['**/node_modules/**']`                                                    | `['**/node_modules/**']`                  |
 
 If your source files are not in `src`, set `include`. Add `.eslintcache` to `.gitignore`.
 

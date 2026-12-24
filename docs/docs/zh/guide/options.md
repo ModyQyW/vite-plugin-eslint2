@@ -14,7 +14,7 @@
 - 默认值：`false`
 - 引入：v1.0.0
 
-自动修复问题。
+自动修复问题。修复会在过滤结果之后写入，因此不会改写被排除的文件。打开 `lintOnStart` 时，扫描会在 transform 开始前写入修复。
 
 ### `cache`
 
@@ -83,13 +83,16 @@
 
 不要在模式开头使用 `!`。`include` 不支持否定模式。要排除文件，请写进 `exclude`。
 
+空字符串会被忽略。如果最后没有任何模式，插件不校验任何文件，即使打开了 `lintOnStart` 或关掉了 `lintDirtyOnly`。
+
 ### `exclude`
 
 - 类型：`string | string[]`
-- 默认值：`['node_modules', 'virtual:']`
+- 默认值：`['**/node_modules/**']`
 - 引入：v1.0.0
 - 变化：v2.0.0，只接受字符串，不再接受正则表达式。默认值改为 `['node_modules', 'virtual:']`。
 - 变化：v6.0.0，相对模式按 Vite root 解析。更早的版本按工作目录解析。
+- 变化：未发布，默认值改为 `['**/node_modules/**']`，会排除嵌套的 `node_modules` 目录。
 
 不要校验的文件。除非 `include` 和 `exclude` 的范围有重合，一般不用改。
 
@@ -98,6 +101,8 @@
 模式按 Vite 的 root 解析。
 
 模式使用 [Picomatch 4](https://github.com/micromatch/picomatch/tree/4.0.7) 语法。
+
+模式匹配完整路径。要排除目录，请写 `dist/**`；只写目录名 `dist` 只匹配这个路径本身。
 
 打开 `lintOnStart` 或关掉 `lintDirtyOnly` 后，这个值不会传给 ESLint，把模式写进 `include` 里。它照样决定哪些结果会上报、会被修复。
 
@@ -110,6 +115,8 @@
 用哪个 ESLint 校验。底层是[动态导入](https://javascript.info/modules-dynamic-imports)，请先看 [server.fs](https://cn.vitejs.dev/config/server-options#server-fs-allow)。
 
 指向另一个导出同样 API 的模块，就能用包装过的 ESLint 校验。该模块要导出 `ESLint` 或 `loadESLint`。
+
+裸包名和 `file:` URL 原样使用。相对路径和绝对路径按 Vite 的 root 解析。
 
 ### `formatter`
 
@@ -129,7 +136,7 @@
 
 这样 Vite 构建更快，代价是没有错误遮罩，终端里报错时构建也不会停。
 
-构建收尾时会等 worker 跑完手头的校验任务再停掉它，最多等 120 秒。超过这个时间，插件会停掉 worker，并警告说可能有结果缺失。
+短时间内到达的并发 transform ID 会合并成一次 `lintFiles` 调用。构建收尾时会等 worker 跑完手头的校验任务再停掉它，最多等 120 秒。超过这个时间，插件会停掉 worker，并警告说可能有结果缺失。watch 模式下 worker 会跨构建复用，等到 watcher 关闭时再停掉。
 
 [@nabla/vite-plugin-eslint](https://github.com/nabla/vite-plugin-eslint) 和 [vite-plugin-checker](https://github.com/fi3ework/vite-plugin-checker) 是同样的思路。前者只能在 worker 里校验。后者能把错误和警告显示在浏览器里。
 
@@ -155,7 +162,7 @@
 
 如果服务端返回了 HTML 入口，但运行时在宽限期内没有 ping，插件会警告一次，然后只往终端输出。
 
-面板跟随当前结果。文件不再报告问题后，面板会移除该文件。文件被删除后，面板也会移除它。
+面板跟随当前结果。文件不再报告问题后，面板会移除该文件。文件被删除后，面板也会移除它。结果更新时保留面板的滚动位置。
 
 ```js
 eslint({
@@ -221,7 +228,9 @@ eslint({
 - 默认值：`false`
 - 引入：v2.0.0
 
-在 `buildStart` 里按 `include` 校验一遍，早点发现问题。
+在 `buildStart` 里按 `include` 校验一遍，早点发现问题。`serve` 和 `build` 下都会运行。
+
+后续 transform 会复用这次扫描的结果，直到文件变化，所以每个问题只输出一次。打开 `fix: true` 时，缓存的是修复后的结果。
 
 没有缓存又没开 `lintInWorker` 时，Vite 第一次启动会明显变慢。
 
@@ -234,6 +243,8 @@ eslint({
 `buildStart` 之外，只校验改过、且没有被 `exclude` 匹配到的文件。
 
 关掉后，每次构建只扫描一次全项目。开发模式下，匹配的文件变化后，第一次匹配的 transform 会重新扫描。匹配 `exclude` 的结果会在应用修复前丢弃。
+
+并发 transform 会合并成一次 `lintFiles` 调用。打开 `lintOnStart` 时，全量扫描的结果会一直复用，直到文件变化。
 
 ### `emitError`
 
@@ -249,7 +260,7 @@ eslint({
 - 默认值：`false`
 - 引入：v1.2.0
 
-把错误当警告输出。写原型的时候有用。
+把错误当警告输出。写原型的时候有用。只翻转输出通道，格式化器仍打印原始级别。同时打开 `emitWarningAsError` 时，被提升的警告仍会让输出通道按错误处理。
 
 ### `emitWarning`
 
@@ -265,4 +276,4 @@ eslint({
 - 默认值：`false`
 - 引入：v1.2.0
 
-把警告当错误输出。
+把警告当错误输出。只翻转输出通道，格式化器仍打印原始级别。同时打开 `emitErrorAsWarning` 时，没有被翻转的错误仍会让输出通道按错误处理。

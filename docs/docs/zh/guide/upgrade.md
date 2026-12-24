@@ -48,7 +48,7 @@ ESLint 10 使用 flat config。`overrideConfig` 接收 flat config 对象，`ove
 
 ### 默认值
 
-5.x 到 6.0 没有默认值变化。[选项配置](./options)记录了每个选项引入的版本和每次变化。
+5.x 到 6.0.0 没有默认值变化。未发布的改动把 `exclude` 的默认值改为 `['**/node_modules/**']`，会排除嵌套的 `node_modules` 目录；设置 `exclude: ['node_modules', 'virtual:']` 可以保留 6.0.0 的默认值。[选项配置](./options)记录了每个选项及其变化。
 
 ## 升级到 5.0
 

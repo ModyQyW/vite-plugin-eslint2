@@ -14,7 +14,7 @@ The common ones are listed below; the link above has the full set.
 - Default: `false`
 - Since: v1.0.0
 
-Fix problems automatically.
+Fix problems automatically. Fixes are written after results are filtered, so an excluded file is not rewritten. With `lintOnStart` on, the scan applies its fixes before transforms start.
 
 ### `cache`
 
@@ -83,13 +83,16 @@ How the value is used depends on which hooks run:
 
 Do not start a pattern with `!`. `include` does not support a negated pattern. Put the file in `exclude` instead.
 
+Empty strings are ignored. If no pattern remains, the plugin lints nothing, even with `lintOnStart` on or `lintDirtyOnly` off.
+
 ### `exclude`
 
 - Type: `string | string[]`
-- Default: `['node_modules', 'virtual:']`
+- Default: `['**/node_modules/**']`
 - Since: v1.0.0
 - Changed: v2.0.0 — accepts strings only, no regular expressions. The default became `['node_modules', 'virtual:']`.
 - Changed: v6.0.0 — relative patterns resolve against the Vite root. Earlier releases resolved them against the working directory.
+- Changed: unreleased — the default became `['**/node_modules/**']`, which excludes nested `node_modules` directories.
 
 The files you do not want linted. You rarely need to change it, unless `include` and `exclude` overlap.
 
@@ -98,6 +101,8 @@ Virtual modules are always ignored, so you do not need to list them here.
 Patterns resolve against Vite's root.
 
 Patterns use [Picomatch 4](https://github.com/micromatch/picomatch/tree/4.0.7) syntax.
+
+Patterns match the complete path. To exclude a directory, write `dist/**`; a bare directory name such as `dist` matches only that path.
 
 With `lintOnStart` on or `lintDirtyOnly` off, this value is not passed to ESLint; put the patterns into `include` instead. It still decides which results get reported and fixed.
 
@@ -110,6 +115,8 @@ With `lintOnStart` on or `lintDirtyOnly` off, this value is not passed to ESLint
 Which ESLint to lint with. Loaded through [dynamic import](https://javascript.info/modules-dynamic-imports), so read [server.fs](https://vite.dev/config/server-options#server-fs-allow) first.
 
 Point it at another module that exports the same API to lint with a wrapped ESLint. It must export `ESLint` or `loadESLint`.
+
+A bare package name or `file:` URL is used as is. Relative and absolute paths resolve against the Vite root.
 
 ### `formatter`
 
@@ -125,11 +132,11 @@ Name or path of a formatter, [loaded](https://eslint.org/docs/latest/integrate/n
 - Default: `false`
 - Since: v3.1.0
 
-Lint in a [worker thread](https://nodejs.org/api/worker_threads.html#portpostmessagevalue-tran).
+Lint in a [worker thread](https://nodejs.org/api/worker_threads.html#portpostmessagevalue-transferlist).
 
 Vite builds faster this way. The trade-off: no error overlay, and the build is not stopped even when the terminal shows errors.
 
-The build waits for the worker to finish its lint jobs before it stops the worker. The wait is limited to 120 s. After that, the plugin stops the worker and warns that results can be missing.
+Concurrent transform ids are batched in a short window and linted in one `lintFiles` call. The build waits for the worker to finish its lint jobs before it stops the worker. The wait is limited to 120 s. After that, the plugin stops the worker and warns that results can be missing. In watch mode the worker stays alive across rebuilds and stops when the watcher closes.
 
 [@nabla/vite-plugin-eslint](https://github.com/nabla/vite-plugin-eslint) and [vite-plugin-checker](https://github.com/fi3ework/vite-plugin-checker) work along the same lines. The former lints in a worker only. The latter shows errors and warnings in the browser.
 
@@ -155,7 +162,7 @@ Environments without a DOM entry (mini-programs, SSR, headless tests) do not loa
 
 If the server returns an HTML entry and the runtime does not ping within the grace window, the plugin warns one time. It then writes to the terminal only.
 
-The panel follows the current results. A file that no longer reports a problem leaves the panel. A deleted file also leaves the panel.
+The panel follows the current results. A file that no longer reports a problem leaves the panel. A deleted file also leaves the panel. The panel keeps its scroll position when results update.
 
 ```js
 eslint({
@@ -221,7 +228,9 @@ Override the overlay's CSS variables. The keys are fixed:
 - Default: `false`
 - Since: v2.0.0
 
-Lint the files matched by `include` once, in `buildStart`, to catch problems early.
+Lint the files matched by `include` once, in `buildStart`, to catch problems early. Runs in both `serve` and `build`.
+
+The scan results are reused by later transforms until a file changes, so each problem is reported once. With `fix: true`, the cache holds the post-fix results.
 
 Without a warm cache and with `lintInWorker` off, this makes the first Vite startup noticeably slower.
 
@@ -234,6 +243,8 @@ Without a warm cache and with `lintInWorker` off, this makes the first Vite star
 Outside `buildStart`, lint only the files that changed and are not matched by `exclude`.
 
 When off, lint the entire project once per build. In dev, the first matching transform after a matching file changes scans again. Results that match `exclude` are dropped before fixes run.
+
+Concurrent transforms are batched into one `lintFiles` call. With `lintOnStart` on, the full-scan results are reused until a file changes.
 
 ### `emitError`
 
@@ -249,7 +260,7 @@ Report errors.
 - Default: `false`
 - Since: v1.2.0
 
-Report errors as warnings. Handy while prototyping.
+Report errors as warnings. Handy while prototyping. This flips the output channel only; the formatter still prints the original severity. When `emitWarningAsError` is on too, a promoted warning still counts as an error for the output channel.
 
 ### `emitWarning`
 
@@ -265,4 +276,4 @@ Report warnings.
 - Default: `false`
 - Since: v1.2.0
 
-Report warnings as errors.
+Report warnings as errors. This flips the output channel only; the formatter still prints the original severity. When `emitErrorAsWarning` is on too, an error that was not flipped still counts as an error for the output channel.

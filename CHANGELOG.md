@@ -3,6 +3,25 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## Unreleased
+
+### Features
+
+* batch concurrent transform lints into one `lintFiles` call in main-thread and worker modes
+* reuse `lintOnStart` scan results for transforms until a file changes, and cache post-fix results when `fix` is on
+* reuse the ESLint instance, linter and worker across watch rebuilds, resetting scan caches in `buildStart`
+
+### Bug Fixes
+
+* preserve worker error stacks and causes and log the cause chain
+* treat an empty `include` as linting nothing without initializing ESLint or writing fixes
+* exclude nested `node_modules` directories by default and match `exclude` against complete paths
+* resolve relative and absolute `eslintPath` values against the Vite root
+* compute effective severity when both `emitErrorAsWarning` and `emitWarningAsError` are enabled
+* accept canonical `?attributes=` suffixes in the transform hook filter
+* avoid pushing unchanged overlay snapshots on unrelated removals and preserve the panel scroll position on updates
+* split plugin options from ESLint constructor options so plugin keys are not forwarded to ESLint
+
 ## [6.0.0](https://github.com/ModyQyW/vite-plugin-eslint2/compare/v5.3.2...v6.0.0) (2026-12-09)
 
 ### ⚠ BREAKING CHANGES
