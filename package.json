@@ -40,6 +40,7 @@
     "concurrently": "catalog:",
     "conventional-changelog-conventionalcommits": "catalog:",
     "git-branch-is": "catalog:",
+    "happy-dom": "catalog:",
     "rimraf": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:",

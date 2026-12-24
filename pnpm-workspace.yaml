@@ -22,6 +22,7 @@ catalog:
   eslint-plugin-react-hooks: ^7.1.1
   eslint-plugin-react-refresh: ^0.5.8
   git-branch-is: ^5.0.0
+  happy-dom: ^21.0.4
   obug: ^3.0.0
   picocolors: ^1.1.1
   picomatch: ^4.0.7

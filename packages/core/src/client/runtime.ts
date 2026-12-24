@@ -1,23 +1,18 @@
 /// <reference types="vite/client" />
-// Browser half of the custom overlay. Self-contained on purpose: no imports from
-// node-side modules, because this file is bundled into one ESM file and inlined
+// Browser half of the custom overlay. Bundled into one ESM file and inlined
 // into the served page. Plain DOM plus Shadow DOM, no runtime dependencies.
+// Event names come from `constants.ts`, which has no runtime imports.
 //
 // The runtime only gets injected where there is an `index.html` entry
 // (transformIndexHtml). SSR and headless still serve it, but `inject()` returns
 // early when `document` is missing. Mini-program builds never hit
 // transformIndexHtml, so the runtime is never injected there.
 
-// Type-only import, erased at build time, so it adds no runtime dependency.
+import { WS_OVERLAY_EVENT, WS_RUNTIME_LOADED_EVENT } from "../constants";
+// Type-only imports, erased at build time, so they add no runtime dependency.
 import type { CustomOverlayOptions, OverlayPayload } from "../types";
-
-// #region
-// Keep in sync with packages/core/src/constants.ts. These are string literals
-// rather than imports so this file bundles to a standalone browser ESM.
-const WS_RUNTIME_LOADED_EVENT = "vite:eslint2:runtime-loaded";
-const WS_OVERLAY_EVENT = "vite:eslint2:overlay";
-
-// #endregion
+import type { OverlayRuntimeConfig } from "./runtime-utils";
+import { escapeHtml, normalizeConfig, POSITION_STYLES } from "./runtime-utils";
 
 const OVERLAY_TAG = "vite-plugin-eslint2-overlay";
 
@@ -32,48 +27,6 @@ const DEFAULT_THEME: Record<string, string> = {
   "--vite-plugin-eslint2-radius": "6px",
 };
 
-const POSITION_STYLES: Record<
-  NonNullable<CustomOverlayOptions["position"]>,
-  { host: string; panel: string }
-> = {
-  // The panel is position: fixed, so percentages resolve against the viewport and
-  // not :host. Use explicit offsets: badge (about 48px with its margin) plus a gap.
-  tl: { host: "top:0;left:0;", panel: "top:56px;left:16px;" },
-  tr: { host: "top:0;right:0;", panel: "top:56px;right:16px;" },
-  bl: { host: "bottom:0;left:0;", panel: "bottom:56px;left:16px;" },
-  br: { host: "bottom:0;right:0;", panel: "bottom:56px;right:16px;" },
-};
-
-// `false` and `true` both become an empty object, so the property reads below
-// stay type-safe.
-const normalizeConfig = (
-  overlayConfig: false | true | CustomOverlayOptions,
-): Required<Omit<CustomOverlayOptions, "theme">> & {
-  theme: CustomOverlayOptions["theme"];
-} => {
-  const cfg: CustomOverlayOptions =
-    overlayConfig === true || overlayConfig === false ? {} : overlayConfig;
-  const position = cfg.position ?? "br";
-  return {
-    // A JavaScript caller can pass a value the types do not allow.
-    // The bundle targets ES2020. `Object.hasOwn` is ES2022, so do not use it.
-    position: Object.keys(POSITION_STYLES).includes(position) ? position : "br",
-    initialIsOpen: cfg.initialIsOpen ?? "error",
-    zIndex:
-      typeof cfg.zIndex === "number" && Number.isFinite(cfg.zIndex)
-        ? cfg.zIndex
-        : 99_998,
-    theme: cfg.theme,
-  };
-};
-
-const escapeHtml = (s: string): string =>
-  s
-    .replace(/&/gu, "&amp;")
-    .replace(/</gu, "&lt;")
-    .replace(/>/gu, "&gt;")
-    .replace(/"/gu, "&quot;");
-
 class VitePluginESLint2Overlay extends HTMLElement {
   private readonly shadow: ShadowRoot;
   private payload: OverlayPayload | undefined;
@@ -86,7 +39,7 @@ class VitePluginESLint2Overlay extends HTMLElement {
   }
 
   // Public API, called by inject() before the element is connected.
-  setConfig(config: ReturnType<typeof normalizeConfig>) {
+  setConfig(config: OverlayRuntimeConfig) {
     this.config = config;
   }
 
@@ -316,6 +269,7 @@ class VitePluginESLint2Overlay extends HTMLElement {
       return;
     }
 
+    const { scrollTop } = panel;
     const html = this.payload.results
       .map((result) => {
         const msgs = result.messages
@@ -336,6 +290,8 @@ class VitePluginESLint2Overlay extends HTMLElement {
       })
       .join("");
     panel.innerHTML = html;
+    // Replacing innerHTML resets scroll position; keep the reader's place.
+    panel.scrollTop = scrollTop;
   }
 }
 
