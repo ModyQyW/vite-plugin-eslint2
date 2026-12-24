@@ -131,10 +131,7 @@ describe("filterResults", () => {
     const results: ESLintLintResults = [
       makeResult({ messages: [errorMsg], errorCount: 1 }),
     ];
-    const { textType } = filterResults(
-      results,
-      baseOptions,
-    );
+    const { textType } = filterResults(results, baseOptions);
     expect(textType).toBe("error");
   });
 
@@ -153,10 +150,7 @@ describe("filterResults", () => {
     const results: ESLintLintResults = [
       makeResult({ messages: [warningMsg], warningCount: 1 }),
     ];
-    const { textType } = filterResults(
-      results,
-      baseOptions,
-    );
+    const { textType } = filterResults(results, baseOptions);
     expect(textType).toBe("warning");
   });
 
@@ -210,10 +204,7 @@ describe("buildOverlayPayload", () => {
         warningCount: 1,
       }),
     ];
-    const payload = buildOverlayPayload(
-      results,
-      baseOptions,
-    );
+    const payload = buildOverlayPayload(results, baseOptions);
     expect(
       payload.results[0].messages.map((message) => message.severity),
     ).toEqual(["error", "warning"]);
@@ -265,10 +256,7 @@ describe("buildOverlayPayload", () => {
         errorCount: 1,
       }),
     ];
-    const payload = buildOverlayPayload(
-      results,
-      baseOptions,
-    );
+    const payload = buildOverlayPayload(results, baseOptions);
     const [firstResult] = payload.results;
     const [msg] = firstResult.messages;
     expect(msg).toMatchObject({

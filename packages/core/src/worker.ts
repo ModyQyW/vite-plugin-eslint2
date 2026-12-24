@@ -4,11 +4,7 @@ import { PLUGIN_NAME } from "./constants";
 import type { OverlayPayloadSink } from "./linter";
 import { createLinter } from "./linter";
 import { serializeError } from "./serialized-error";
-import type {
-  ResolvedOptions,
-  WorkerRequest,
-  WorkerResponse,
-} from "./types";
+import type { ResolvedOptions, WorkerRequest, WorkerResponse } from "./types";
 
 const debug = createDebug(`${PLUGIN_NAME}:worker`);
 

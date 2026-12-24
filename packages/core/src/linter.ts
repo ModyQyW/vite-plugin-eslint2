@@ -51,6 +51,17 @@ export type OverlayPayloadSink = (payload: OverlayPayload | undefined) => void;
 // biome-ignore lint/suspicious/noExplicitAny: Work as expected.
 const interopDefault = (m: any) => m.default || m;
 
+// `eslintPath` is user-selected at runtime, so the dynamic import stays. Bare
+// specifiers and file URLs pass through; relative and absolute paths resolve
+// against the Vite root, because Node would resolve a relative specifier from
+// this package's dist directory.
+const resolveESLintPath = (eslintPath: string, root?: string): string => {
+  if (!(eslintPath.startsWith(".") || isAbsolute(eslintPath))) {
+    return eslintPath;
+  }
+  return pathToFileURL(resolve(root ?? process.cwd(), eslintPath)).href;
+};
+
 const initializeESLint = async (
   plugin: PluginOptions,
   eslintOptions: ESLintConstructorOptions,
@@ -342,16 +353,14 @@ export function createLinter(
     };
   }
   const filter = createFilter(
-    plugin.include,
-    plugin.exclude,
+    includePatterns,
+    excludePatterns,
     root === undefined ? undefined : { resolve: root },
   );
   const projectFiles =
     root !== undefined && eslint.cwd !== undefined
-      ? [plugin.include]
-          .flat()
-          .map((pattern) => normalizePath(resolve(root, pattern)))
-      : plugin.include;
+      ? includePatterns.map((pattern) => normalizePath(resolve(root, pattern)))
+      : includePatterns;
   let eslintInstance: ESLintInstance;
   let formatter: ESLintFormatter;
   let outputFixes: ESLintOutputFixes;

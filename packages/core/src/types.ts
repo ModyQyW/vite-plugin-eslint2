@@ -232,16 +232,13 @@ export type PluginOptions = Omit<
  * apart so no plugin key can leak into the ESLint constructor.
  */
 export interface ResolvedOptions {
-  plugin: PluginOptions;
   eslint: ESLint.ESLint.Options;
+  plugin: PluginOptions;
 }
 
 export type SeverityOptions = Pick<
   PluginOptions,
-  | "emitError"
-  | "emitErrorAsWarning"
-  | "emitWarning"
-  | "emitWarningAsError"
+  "emitError" | "emitErrorAsWarning" | "emitWarning" | "emitWarningAsError"
 >;
 
 /**
