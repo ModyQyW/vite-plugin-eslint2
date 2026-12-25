@@ -86,6 +86,9 @@ const makeHookRegExp = (glob: string) => {
  * A plain string pattern does not do that, because Vite resolves it against
  * `process.cwd()`.
  *
+ * Tests using this filter MUST pass `normalizePath(id)` to the RegExp `test`
+ * method to ensure cross-platform compatibility, just as Vite does.
+ *
  * Keep this function in step with Vite's `createFilter`.
  */
 export const toRootFilterRegExps = (patterns: FilterPattern, root: string) => {

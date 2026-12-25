@@ -18,7 +18,7 @@ const ids = [
 
 const hookFilter = (patterns: string | string[]) => {
   const regexps = toRootFilterRegExps(patterns, root);
-  return (id: string) => regexps.some((regexp) => regexp.test(id));
+  return (id: string) => regexps.some((regexp) => regexp.test(normalizePath(id)));
 };
 
 const matchesAny = (patterns: string | string[], id: string) =>
@@ -126,7 +126,7 @@ describe("toRootFilterRegExps", () => {
     const base = normalizePath(resolve("/repo"));
     const wildcardRoot = `${base}/[app]{1}+`;
     const [regexp] = toRootFilterRegExps("src/*.ts", wildcardRoot);
-    expect(regexp?.test(`${wildcardRoot}/src/a.ts`)).toBe(true);
-    expect(regexp?.test(`${base}/app1/src/a.ts`)).toBe(false);
+    expect(regexp?.test(normalizePath(`${wildcardRoot}/src/a.ts`))).toBe(true);
+    expect(regexp?.test(normalizePath(`${base}/app1/src/a.ts`))).toBe(false);
   });
 });
