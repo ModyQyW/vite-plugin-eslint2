@@ -3,6 +3,19 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [6.0.1](https://github.com/ModyQyW/vite-plugin-eslint2/compare/v6.0.0...v6.0.1) (2026-12-25)
+
+### Bug Fixes
+
+* **core:** close correctness holes in filtering, errors, and options ([898a316](https://github.com/ModyQyW/vite-plugin-eslint2/commit/898a31693b7660279329598729a512b1063f0fe0)) - by @ModyQyW
+* **core:** complete worker error and eslintPath hardening ([947c7bb](https://github.com/ModyQyW/vite-plugin-eslint2/commit/947c7bbfe08e1efb08250195435b48e08b59cde8)) - by @ModyQyW
+* **core:** preserve overlay scroll and add runtime tests ([56e4f85](https://github.com/ModyQyW/vite-plugin-eslint2/commit/56e4f858e0464234c5424e1ab41bd8fa1472243a)) - by @ModyQyW
+* **core:** restore exhaustive typing in worker message dispatch ([aac5908](https://github.com/ModyQyW/vite-plugin-eslint2/commit/aac5908800ac2a91b649af6a6bc19ced1253d86a)) - by @ModyQyW
+
+### Performance Improvements
+
+* **core:** batch lint passes and reuse state across rebuilds ([77664a3](https://github.com/ModyQyW/vite-plugin-eslint2/commit/77664a366ed3d7034775823b5b2af45c4af726e5)) - by @ModyQyW
+
 ## [6.0.0](https://github.com/ModyQyW/vite-plugin-eslint2/compare/v5.3.2...v6.0.0) (2026-12-09)
 
 ### ⚠ BREAKING CHANGES
