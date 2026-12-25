@@ -337,7 +337,9 @@ export interface OverlayPayload {
 export type WorkerRequest =
   | { type: "flush" }
   | { type: "reset" }
-  | { type: "invalidate" | "lint" | "remove"; id: string };
+  | { type: "invalidate"; id: string }
+  | { type: "lint"; id: string }
+  | { type: "remove"; id: string };
 
 export type WorkerResponse =
   | { type: "error"; error: SerializedError }
