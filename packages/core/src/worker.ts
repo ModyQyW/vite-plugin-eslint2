@@ -66,6 +66,34 @@ const lintBatchScheduler = createBatchScheduler(LINT_BATCH_WINDOW_MS, () => {
 
 debug("==== worker start ====");
 
+const handlers: Partial<
+  Record<
+    WorkerRequest["type"],
+    (message: Extract<WorkerRequest, { type: any }>) => void
+  >
+> = {
+  flush: () => {
+    queue.then(() =>
+      parentPort?.postMessage({ type: "flushed" } satisfies WorkerResponse),
+    );
+  },
+  reset: () => {
+    enqueue(async () => {
+      linter.reset();
+      if (plugin.lintOnStart) {
+        debug("Lint on start");
+        await linter.lintAll();
+      }
+    });
+  },
+  invalidate: (message) => {
+    enqueue(() => linter.invalidate(message.id));
+  },
+  remove: (message) => {
+    enqueue(() => linter.remove(message.id));
+  },
+};
+
 parentPort?.on("message", (message: WorkerRequest) => {
   if (message.type === "lint") {
     pendingLintIds.add(message.id);
@@ -75,28 +103,5 @@ parentPort?.on("message", (message: WorkerRequest) => {
   // Keep message order: finish the pending lint batch before invalidating,
   // resetting, flushing, or removing anything.
   lintBatchScheduler.flush();
-  if (message.type === "flush") {
-    queue.then(() =>
-      parentPort?.postMessage({ type: "flushed" } satisfies WorkerResponse),
-    );
-    return;
-  }
-  if (message.type === "reset") {
-    enqueue(async () => {
-      linter.reset();
-      if (plugin.lintOnStart) {
-        debug("Lint on start");
-        await linter.lintAll();
-      }
-    });
-    return;
-  }
-  const { id } = message;
-  if (message.type === "invalidate") {
-    enqueue(() => linter.invalidate(id));
-    return;
-  }
-  if (message.type === "remove") {
-    enqueue(() => linter.remove(id));
-  }
+  handlers[message.type]?.(message);
 });
