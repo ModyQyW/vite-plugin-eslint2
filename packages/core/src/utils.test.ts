@@ -3,22 +3,25 @@ import { createFilter, normalizePath } from "vite";
 import { describe, expect, it } from "vitest";
 import { getOptions, toRootFilterRegExps } from "./utils";
 
-const root = "/repo/apps/web";
+// `resolve` adds the drive letter on Windows; Vite's `createFilter` and
+// `toRootFilterRegExps` both resolve `root` the same way.
+const repoBase = normalizePath(resolve("/repo"));
+const root = `${repoBase}/apps/web`;
 
 // The hook filter must accept exactly the ids that the linter filter accepts.
 const ids = [
-  "/repo/apps/web/src/a.ts",
-  "/repo/apps/web/src/nested/b.ts",
-  "/repo/apps/web/node_modules/x/src/a.ts",
-  "/repo/apps/shared/a.ts",
-  "/repo/apps/web/mysrc/a.ts",
-  "/repo/apps/web/node_modules",
-  "/other/src/a.ts",
+  `${root}/src/a.ts`,
+  `${root}/src/nested/b.ts`,
+  `${root}/node_modules/x/src/a.ts`,
+  `${repoBase}/apps/shared/a.ts`,
+  `${root}/mysrc/a.ts`,
+  `${root}/node_modules`,
+  `${normalizePath(resolve("/other"))}/src/a.ts`,
 ];
 
 const hookFilter = (patterns: string | string[]) => {
   const regexps = toRootFilterRegExps(patterns, root);
-  return (id: string) => regexps.some((regexp) => regexp.test(normalizePath(id)));
+  return (id: string) => regexps.some((regexp) => regexp.test(id));
 };
 
 const matchesAny = (patterns: string | string[], id: string) =>
@@ -64,7 +67,7 @@ describe("toRootFilterRegExps", () => {
     ["./src/**/*.ts"],
     ["../shared/**/*.ts"],
     ["**/src/*.ts"],
-    ["/repo/apps/shared/*.ts"],
+    [`${repoBase}/apps/shared/*.ts`],
     ["node_modules"],
     ["../"],
     [""],
@@ -116,17 +119,15 @@ describe("toRootFilterRegExps", () => {
   });
 
   it("does not select a dependency file for a source pattern", () => {
-    expect(
-      hookFilter("src/**/*.ts")("/repo/apps/web/node_modules/x/src/a.ts"),
-    ).toBe(false);
+    expect(hookFilter("src/**/*.ts")(`${root}/node_modules/x/src/a.ts`)).toBe(
+      false,
+    );
   });
 
   it("escapes glob syntax in the root", () => {
-    // `resolve` adds the drive letter on Windows.
-    const base = normalizePath(resolve("/repo"));
-    const wildcardRoot = `${base}/[app]{1}+`;
+    const wildcardRoot = `${repoBase}/[app]{1}+`;
     const [regexp] = toRootFilterRegExps("src/*.ts", wildcardRoot);
-    expect(regexp?.test(normalizePath(`${wildcardRoot}/src/a.ts`))).toBe(true);
-    expect(regexp?.test(normalizePath(`${base}/app1/src/a.ts`))).toBe(false);
+    expect(regexp?.test(`${wildcardRoot}/src/a.ts`)).toBe(true);
+    expect(regexp?.test(`${repoBase}/app1/src/a.ts`)).toBe(false);
   });
 });
