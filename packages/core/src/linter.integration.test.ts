@@ -535,4 +535,194 @@ describe("createLinter integration", () => {
     await linter.lintAll();
     expect(payloads.at(-1)).toBeUndefined();
   });
+
+  it("discards stale results when a file is invalidated during an in-flight lint", async () => {
+    const dir = await makeProject({
+      "slow-eslint.mjs": [
+        'import { readFileSync } from "node:fs";',
+        "let calls = 0;",
+        "export class ESLint {",
+        "  async isPathIgnored() { return false; }",
+        "  async lintFiles(files) {",
+        "    calls += 1;",
+        "    const call = calls;",
+        '    const content = readFileSync(files[0], "utf8");',
+        "    if (call === 1) {",
+        "      await new Promise((resolve) => setTimeout(resolve, 60));",
+        "    }",
+        "    return files.map((filePath) => ({",
+        "      filePath,",
+        '      messages: content.includes("bad")',
+        '        ? [{ line: 1, column: 1, severity: 2, ruleId: "test/stale", message: "bad-" + call }]',
+        "        : [],",
+        "      suppressedMessages: [],",
+        '      errorCount: content.includes("bad") ? 1 : 0,',
+        "      fatalErrorCount: 0,",
+        "      warningCount: 0,",
+        "      fixableErrorCount: 0,",
+        "      fixableWarningCount: 0,",
+        "    }));",
+        "  }",
+        "  async loadFormatter() {",
+        '    return { format: async (results) => results.flatMap((r) => r.messages.map((m) => m.message)).join("\\n") };',
+        "  }",
+        "  static async outputFixes() {}",
+        "}",
+      ].join("\n"),
+      "src/a.js": "const bad = 1;\n",
+    });
+    const emitted: string[] = [];
+    const payloads: (OverlayPayload | undefined)[] = [];
+    const linter = createLinter(
+      getOptions({
+        cache: false,
+        eslintPath: "./slow-eslint.mjs",
+        include: ["src/**/*.js"],
+      }),
+      {
+        emit: ({ formattedText }) => emitted.push(formattedText),
+        onOverlayPayload: (payload) => payloads.push(payload),
+      },
+      dir,
+    );
+    const id = normalizePath(path.join(dir, "src/a.js"));
+
+    const firstLint = linter.lint(id);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    await writeFile(id, "const bad2 = 2;\n");
+    linter.invalidate(id);
+    await firstLint;
+
+    expect(emitted).toEqual([]);
+    expect(payloads).toEqual([]);
+
+    await linter.lint(id);
+    expect(emitted).toEqual(["bad-2"]);
+    expect(payloads).toHaveLength(1);
+    expect(payloads[0]?.results[0]?.messages[0]?.message).toBe("bad-2");
+  });
+
+  it("discards stale results when a file is invalidated during an in-flight lintAll", async () => {
+    const dir = await makeProject({
+      "slow-eslint.mjs": [
+        'import { readFileSync } from "node:fs";',
+        'import { fileURLToPath } from "node:url";',
+        "let calls = 0;",
+        "export class ESLint {",
+        "  async isPathIgnored() { return false; }",
+        "  async lintFiles() {",
+        "    calls += 1;",
+        "    const call = calls;",
+        '    const filePath = new URL("./src/a.js", import.meta.url);',
+        '    const content = readFileSync(filePath, "utf8");',
+        "    if (call === 1) {",
+        "      await new Promise((resolve) => setTimeout(resolve, 60));",
+        "    }",
+        "    const absPath = fileURLToPath(filePath);",
+        "    return [{",
+        "      filePath: absPath,",
+        '      messages: content.includes("bad")',
+        '        ? [{ line: 1, column: 1, severity: 2, ruleId: "test/stale", message: "scan-" + call }]',
+        "        : [],",
+        "      suppressedMessages: [],",
+        '      errorCount: content.includes("bad") ? 1 : 0,',
+        "      fatalErrorCount: 0,",
+        "      warningCount: 0,",
+        "      fixableErrorCount: 0,",
+        "      fixableWarningCount: 0,",
+        "    }];",
+        "  }",
+        "  async loadFormatter() {",
+        '    return { format: async (results) => results.flatMap((r) => r.messages.map((m) => m.message)).join("\\n") };',
+        "  }",
+        "  static async outputFixes() {}",
+        "}",
+      ].join("\n"),
+      "src/a.js": "const bad = 1;\n",
+    });
+    const emitted: string[] = [];
+    const payloads: (OverlayPayload | undefined)[] = [];
+    const linter = createLinter(
+      getOptions({
+        cache: false,
+        eslintPath: "./slow-eslint.mjs",
+        include: ["src/**/*.js"],
+        lintDirtyOnly: false,
+      }),
+      {
+        emit: ({ formattedText }) => emitted.push(formattedText),
+        onOverlayPayload: (payload) => payloads.push(payload),
+      },
+      dir,
+    );
+    const id = normalizePath(path.join(dir, "src/a.js"));
+
+    const firstScan = linter.lintAll();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    await writeFile(id, "const bad2 = 2;\n");
+    linter.invalidate(id);
+    await firstScan;
+
+    expect(emitted).toEqual([]);
+    expect(payloads).toEqual([]);
+
+    await linter.lint(id);
+    expect(emitted).toEqual(["scan-2"]);
+  });
+
+  it("clears the cached full scan on remove and after a rejected scan", async () => {
+    const dir = await makeProject({
+      "eslint.config.mjs":
+        "export default [{ rules: { 'no-unused-vars': 'error' } }];\n",
+      "src/bad.js": "const unused = 1;\n",
+      "src/good.js": "export const good = 1;\n",
+    });
+    const linter = createLinter(
+      getOptions({
+        cache: false,
+        include: ["src/**/*.js"],
+        lintDirtyOnly: false,
+      }),
+      {
+        emit: ({ formattedText, textType }) => {
+          if (textType === "error") {
+            throw new Error(formattedText);
+          }
+        },
+      },
+      dir,
+    );
+    const badId = normalizePath(path.join(dir, "src/bad.js"));
+    const goodId = normalizePath(path.join(dir, "src/good.js"));
+
+    await expect(linter.lint(goodId)).rejects.toThrow("unused");
+
+    await rm(badId);
+    linter.remove(badId);
+    await expect(linter.lint(goodId)).resolves.toBeUndefined();
+  });
+
+  it("keeps **-prefixed include patterns unprefixed when cwd differs from root", async () => {
+    const dir = await makeProject({
+      "apps/web/src/web.js": "export const web = 1;\n",
+      "eslint.config.mjs":
+        "export default [{ rules: { 'no-unused-vars': 'error' } }];\n",
+      "packages/shared/src/shared.js": "const unusedShared = 1;\n",
+    });
+    const emitted: string[] = [];
+    const linter = createLinter(
+      getOptions({
+        cache: false,
+        cwd: dir,
+        include: ["**/src/*.js"],
+        lintDirtyOnly: false,
+      }),
+      { emit: ({ formattedText }) => emitted.push(formattedText) },
+      path.join(dir, "apps/web"),
+    );
+
+    await linter.lintAll();
+
+    expect(emitted.join("\n")).toContain("unusedShared");
+  });
 });

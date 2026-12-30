@@ -379,7 +379,11 @@ export function createLinter(
   );
   const projectFiles =
     root !== undefined && eslint.cwd !== undefined
-      ? includePatterns.map((pattern) => normalizePath(resolve(root, pattern)))
+      ? includePatterns.map((pattern) =>
+          isAbsolute(pattern) || pattern.startsWith("**")
+            ? normalizePath(pattern)
+            : normalizePath(resolve(root, pattern)),
+        )
       : includePatterns;
   let eslintInstance: ESLintInstance;
   let formatter: ESLintFormatter;
@@ -405,6 +409,21 @@ export function createLinter(
   // Files whose latest lint result was already reported by the current scan.
   // A full scan replaces this set; a file change drops the affected entries.
   const scannedFiles = new Set<string>();
+  let scanEpoch = 0;
+  let changeSeq = 0;
+  let activeScans = 0;
+  const staleTargets = new Map<string, number>();
+
+  const markStale = (id: string) => {
+    if (activeScans === 0) {
+      return;
+    }
+    changeSeq += 1;
+    const [target = ""] = normalizePath(id).split("?");
+    if (target) {
+      staleTargets.set(target, changeSeq);
+    }
+  };
 
   const isPendingLint = (id: string) =>
     filter(id) && !scannedFiles.has(normalizePath(getFilePath(id)));
@@ -447,31 +466,46 @@ export function createLinter(
 
   const reportByFile = async (
     lintResults: ESLintLintResults,
-    contextsByFile: Map<string, Vite.Rolldown.PluginContext | undefined>,
-  ) => {
+    callsByFile: Map<string, PendingLintCall[]>,
+  ): Promise<Map<string, unknown>> => {
+    const errorsByFile = new Map<string, unknown>();
     await Promise.all(
       lintResults.map(async (result) => {
         const file = filterResults([result], plugin);
         if (file.results.length === 0) {
           return;
         }
-        await report(
-          file.results,
-          formatter,
-          file.textType,
-          contextsByFile.get(normalizePath(result.filePath)),
-          adapters?.emit,
-        );
+        const filePath = normalizePath(result.filePath);
+        try {
+          await report(
+            file.results,
+            formatter,
+            file.textType,
+            callsByFile.get(filePath)?.[0]?.context,
+            adapters?.emit,
+          );
+        } catch (error) {
+          errorsByFile.set(filePath, error);
+        }
       }),
     );
+    return errorsByFile;
   };
 
-  const rememberScanned = (lintResults: ESLintLintResults, full: boolean) => {
+  const rememberScanned = (
+    lintResults: ESLintLintResults,
+    full: boolean,
+    errorsByFile?: Map<string, unknown>,
+  ) => {
     if (full) {
       scannedFiles.clear();
     }
     for (const result of lintResults) {
-      scannedFiles.add(normalizePath(result.filePath));
+      const filePath = normalizePath(result.filePath);
+      if (errorsByFile?.has(filePath)) {
+        continue;
+      }
+      scannedFiles.add(filePath);
     }
   };
 
@@ -479,48 +513,91 @@ export function createLinter(
     files: FilterPattern,
     context?: Vite.Rolldown.PluginContext,
     full = false,
-    contextsByFile?: Map<string, Vite.Rolldown.PluginContext | undefined>,
-  ) => {
+    callsByFile?: Map<string, PendingLintCall[]>,
+  ): Promise<Map<string, unknown>> => {
     const patterns = normalizePatterns(files);
     if (patterns.length === 0) {
-      return;
+      return new Map();
     }
-    await ready;
-    // `exclude` never reaches ESLint.
-    // Drop an excluded result before a fix runs: an excluded file must not be
-    // reported and must not be rewritten.
-    const lintResults = (await eslintInstance.lintFiles(patterns)).filter(
-      (result) => filter(result.filePath),
-    );
-    // A file scan with no result changes nothing. A full scan with no result
-    // continues, because it must clear the overlay table and the scan cache.
-    if (lintResults.length === 0 && !full) {
-      return;
+    const startEpoch = scanEpoch;
+    const startSeq = changeSeq;
+    activeScans += 1;
+    try {
+      await ready;
+      // `exclude` never reaches ESLint.
+      // Drop an excluded result before a fix runs: an excluded file must not be
+      // reported and must not be rewritten.
+      const lintResults = (await eslintInstance.lintFiles(patterns)).filter(
+        (result) => filter(result.filePath),
+      );
+      if (scanEpoch !== startEpoch) {
+        return new Map();
+      }
+      const isStaleDuringScan = (filePath: string) => {
+        if (changeSeq === startSeq) {
+          return false;
+        }
+        for (const [target, seq] of staleTargets) {
+          if (seq > startSeq && matchesPath(filePath, target)) {
+            return true;
+          }
+        }
+        return false;
+      };
+      const freshResults = lintResults.filter(
+        (result) => !isStaleDuringScan(normalizePath(result.filePath)),
+      );
+      const applyFull = full && changeSeq === startSeq;
+      // A file scan with no result changes nothing. A full scan with no result
+      // continues, because it must clear the overlay table and the scan cache.
+      if (freshResults.length === 0 && !applyFull) {
+        return new Map();
+      }
+      if (eslint.fix) {
+        await outputFixes(freshResults);
+      }
+      const { results, textType } = filterResults(freshResults, plugin);
+      // Update the overlay for every file in this scan. A file that no longer
+      // reports must lose its old entry, even when another file still reports.
+      // A full scan replaces the table, so the entry of a deleted file goes away.
+      pushOverlay(freshResults, results, applyFull);
+      if (callsByFile) {
+        // A batch from concurrent transform hooks reports each file through the
+        // PluginContext of the module that requested it.
+        const errorsByFile = await reportByFile(freshResults, callsByFile);
+        rememberScanned(freshResults, applyFull, errorsByFile);
+        return errorsByFile;
+      }
+      if (results.length > 0) {
+        await report(results, formatter, textType, context, adapters?.emit);
+      }
+      rememberScanned(freshResults, applyFull);
+      return new Map();
+    } finally {
+      activeScans -= 1;
+      if (activeScans === 0) {
+        staleTargets.clear();
+      }
     }
-    if (eslint.fix) {
-      await outputFixes(lintResults);
-    }
-    const { results, textType } = filterResults(lintResults, plugin);
-    // Update the overlay for every file in this scan. A file that no longer
-    // reports must lose its old entry, even when another file still reports.
-    // A full scan replaces the table, so the entry of a deleted file goes away.
-    pushOverlay(lintResults, results, full);
-    if (contextsByFile) {
-      // A batch from concurrent transform hooks reports each file through the
-      // PluginContext of the module that requested it.
-      await reportByFile(lintResults, contextsByFile);
-    } else if (results.length > 0) {
-      await report(results, formatter, textType, context, adapters?.emit);
-    }
-    rememberScanned(lintResults, full);
   };
 
   let lintAllPromise: Promise<void> | undefined;
-  const lintAll = (context?: Vite.Rolldown.PluginContext) => {
+  const lintAll = (context?: Vite.Rolldown.PluginContext): Promise<void> => {
     if (plugin.lintDirtyOnly) {
-      return lintFiles(projectFiles, context, true);
+      return lintFiles(projectFiles, context, true).then(() => undefined);
     }
-    lintAllPromise ??= lintFiles(projectFiles, context, true);
+    if (!lintAllPromise) {
+      const pending = lintFiles(projectFiles, context, true).then(
+        () => undefined,
+        (error: unknown) => {
+          if (lintAllPromise === pending) {
+            lintAllPromise = undefined;
+          }
+          throw error;
+        },
+      );
+      lintAllPromise = pending;
+    }
     return lintAllPromise;
   };
 
@@ -555,19 +632,35 @@ export function createLinter(
 
   const groupLintCalls = (calls: PendingLintCall[]) => {
     const files: string[] = [];
-    const contextsByFile = new Map<
-      string,
-      Vite.Rolldown.PluginContext | undefined
-    >();
+    const callsByFile = new Map<string, PendingLintCall[]>();
     for (const call of calls) {
       const filePath = normalizePath(getFilePath(call.id));
-      if (contextsByFile.has(filePath)) {
+      const existing = callsByFile.get(filePath);
+      if (existing) {
+        existing.push(call);
         continue;
       }
-      contextsByFile.set(filePath, call.context);
+      callsByFile.set(filePath, [call]);
       files.push(filePath);
     }
-    return { contextsByFile, files };
+    return { callsByFile, files };
+  };
+
+  const settleLintBatch = (
+    callsByFile: Map<string, PendingLintCall[]>,
+    errorsByFile: Map<string, unknown>,
+  ) => {
+    for (const [filePath, group] of callsByFile) {
+      const hasError = errorsByFile.has(filePath);
+      const error = errorsByFile.get(filePath);
+      for (const call of group) {
+        if (hasError) {
+          call.reject(error);
+        } else {
+          call.resolve();
+        }
+      }
+    }
   };
 
   const runLintBatch = async (calls: PendingLintCall[]) => {
@@ -581,6 +674,7 @@ export function createLinter(
     if (active.length === 0) {
       return;
     }
+    let unsettled = active;
     try {
       await ready;
       const { ignored, kept } = await partitionIgnored(
@@ -590,16 +684,20 @@ export function createLinter(
       for (const call of ignored) {
         call.resolve();
       }
-      const { contextsByFile, files } = groupLintCalls(kept);
+      unsettled = kept;
+      const { callsByFile, files } = groupLintCalls(kept);
       if (files.length === 0) {
         return;
       }
-      await lintFiles(files, undefined, false, contextsByFile);
-      for (const call of kept) {
-        call.resolve();
-      }
+      const errorsByFile = await lintFiles(
+        files,
+        undefined,
+        false,
+        callsByFile,
+      );
+      settleLintBatch(callsByFile, errorsByFile);
     } catch (error) {
-      for (const call of active) {
+      for (const call of unsettled) {
         call.reject(error);
       }
     }
@@ -641,6 +739,7 @@ export function createLinter(
 
   return {
     invalidate: (id) => {
+      markStale(id);
       forgetScannedPath(id);
       if (filter(id)) {
         lintAllPromise = undefined;
@@ -672,7 +771,9 @@ export function createLinter(
     lintAll,
     lintMany,
     remove: (id) => {
+      markStale(id);
       forgetScannedPath(id);
+      lintAllPromise = undefined;
       if (!(overlayManager && adapters?.onOverlayPayload)) {
         return;
       }
@@ -682,6 +783,7 @@ export function createLinter(
       }
     },
     reset: () => {
+      scanEpoch += 1;
       lintAllPromise = undefined;
       scannedFiles.clear();
     },
