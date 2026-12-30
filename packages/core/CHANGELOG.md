@@ -3,6 +3,22 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [6.1.0](https://github.com/ModyQyW/vite-plugin-eslint2/compare/v6.0.1...v6.1.0) (2026-12-30)
+
+### Features
+
+* **core:** export CustomOverlayOptions, ThemeKey, and FilterPattern types ([de7f199](https://github.com/ModyQyW/vite-plugin-eslint2/commit/de7f19906df7143237917ee4027f5b3d8cb41c93)) - by @ModyQyW
+
+### Bug Fixes
+
+* **core:** disable clean overlay badge and add keyboard dismissal ([e35b9c3](https://github.com/ModyQyW/vite-plugin-eslint2/commit/e35b9c3f6400198b79c08e0a32295e778dcb8221)) - by @ModyQyW
+* **core:** escape overlay preamble, isolate theme vars, and wrap long messages ([676b189](https://github.com/ModyQyW/vite-plugin-eslint2/commit/676b18917000d4e780f070bb9c47c5bb25377439)) - by @ModyQyW
+* **core:** harden worker lifecycle, serve lintOnStart, overlay WS check, and Vitest apply ([2121d12](https://github.com/ModyQyW/vite-plugin-eslint2/commit/2121d128fd99c6eaf1ddc10c72631e826407cee0)) - by @ModyQyW
+* **core:** isolate batched lint errors and guard stale scans ([47eda99](https://github.com/ModyQyW/vite-plugin-eslint2/commit/47eda99fab9d78f780b4cca9fd6f8f60713a2c17)) - by @ModyQyW
+* **core:** resolve overlay runtime with Vite base and stop dev worker ([cfd6a5a](https://github.com/ModyQyW/vite-plugin-eslint2/commit/cfd6a5aea6e3063852becb4ceda5c521ecdb57e5)) - by @ModyQyW
+* **test:** resolve paths against repo base for platform-agnostic tests ([6d94085](https://github.com/ModyQyW/vite-plugin-eslint2/commit/6d94085e8deeaa629a1cf04d4e8496bd1a3411d2)) - by @ModyQyW
+* **test:** use normalizePath for cross-platform hook filter tests ([50cdcd5](https://github.com/ModyQyW/vite-plugin-eslint2/commit/50cdcd59e5964bf31a8145c51795ee70f31a6489)) - by @ModyQyW
+
 ## [6.0.1](https://github.com/ModyQyW/vite-plugin-eslint2/compare/v6.0.0...v6.0.1) (2026-12-25)
 
 ### Bug Fixes
