@@ -44,7 +44,7 @@
 - 默认值：`false`
 - 引入：v4.1.0
 
-是否在 `test` 模式下运行 ESLint。见[命令行界面](https://cn.vitejs.dev/guide/#command-line-interface)和[配置 Vitest](https://cn.vitest.dev/guide/)。
+在 Vitest 运行 Vite（`process.env.VITEST`）时运行 ESLint。普通 `vite --mode test` 不会触发此选项。见[配置 Vitest](https://cn.vitest.dev/guide/)。
 
 ### `dev`
 
@@ -136,7 +136,9 @@
 
 这样 Vite 构建更快，代价是没有 Vite 原生错误遮罩（需要浏览器遮罩可开启 `customOverlay: true`），终端里报错时构建也不会停。
 
-短时间内到达的并发 transform ID 会合并成一次 `lintFiles` 调用。构建收尾时会等 worker 跑完手头的校验任务再停掉它，最多等 120 秒。超过这个时间，插件会停掉 worker，并警告说可能有结果缺失。watch 模式下 worker 会跨构建复用，等到 watcher 关闭时再停掉。
+插件会把选项克隆到 worker 中。如果选项包含不可克隆的值（例如 `overrideConfig` 中的函数），插件会抛出包含受阻键名的错误。
+
+短时间内到达的并发 transform ID 会合并成一次 `lintFiles` 调用。插件最多等待 worker 完成任务 120 秒（`build`）或 10 秒（`serve`）。超时后，插件停止 worker 并输出可能缺失结果的警告。watch 模式下，worker 在多次重建间保持存活，在 watcher 关闭时停止。
 
 [@nabla/vite-plugin-eslint](https://github.com/nabla/vite-plugin-eslint) 和 [vite-plugin-checker](https://github.com/fi3ework/vite-plugin-checker) 是同样的思路。前者只能在 worker 里校验。后者能把错误和警告显示在浏览器里。
 
@@ -163,6 +165,8 @@
 如果服务端返回了 HTML 入口，但运行时在宽限期内没有 ping，插件会警告一次，然后只往终端输出。
 
 面板跟随当前结果。文件不再报告问题后，面板会移除该文件。文件被删除后，面板也会移除它。结果更新时保留面板的滚动位置。
+
+运行时依赖 Vite WebSocket。如果 `server.hmr` 或 `server.ws` 为 `false`，插件输出一次警告，改用 Vite 原生遮罩或终端输出。
 
 ```js
 eslint({
@@ -231,6 +235,8 @@ eslint({
 在 `buildStart` 里按 `include` 校验一遍，早点发现问题。`serve` 和 `build` 下都会运行。
 
 后续 transform 会复用这次扫描的结果，直到文件变化，所以每个问题只输出一次。打开 `fix: true` 时，缓存的是修复后的结果。
+
+在 `serve` 下，插件记录校验错误并继续启动开发服务器。在 `build` 下，校验错误会中断构建。
 
 没有缓存又没开 `lintInWorker` 时，Vite 第一次启动会明显变慢。
 

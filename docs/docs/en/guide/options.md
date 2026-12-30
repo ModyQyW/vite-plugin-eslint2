@@ -44,7 +44,7 @@ These are the options the plugin adds.
 - Default: `false`
 - Since: v4.1.0
 
-Run ESLint under `test` mode. See [Command Line Interface](https://vite.dev/guide/#command-line-interface) and [Configuring Vitest](https://vitest.dev/guide/#configuring-vitest).
+Run ESLint when Vitest runs Vite (`process.env.VITEST`). A plain `vite --mode test` command does not trigger this option. See [Configuring Vitest](https://vitest.dev/guide/#configuring-vitest).
 
 ### `dev`
 
@@ -136,7 +136,9 @@ Lint in a [worker thread](https://nodejs.org/api/worker_threads.html#portpostmes
 
 Vite builds faster this way. The trade-off: no Vite native error overlay (set `customOverlay: true` for a browser overlay), and the build is not stopped even when the terminal shows errors.
 
-Concurrent transform ids are batched in a short window and linted in one `lintFiles` call. The build waits for the worker to finish its lint jobs before it stops the worker. The wait is limited to 120 s. After that, the plugin stops the worker and warns that results can be missing. In watch mode the worker stays alive across rebuilds and stops when the watcher closes.
+The plugin clones options into the worker. If an option contains a non-cloneable value (such as a function in `overrideConfig`), the plugin throws an error that names the blocked key.
+
+Concurrent transform ids batch into one `lintFiles` call. The plugin waits up to 120 s in `build` and 10 s in `serve` for pending worker jobs to finish. If the wait times out, the plugin stops the worker and logs a warning that results can be missing. In watch mode, the worker stays alive across rebuilds and stops when the watcher closes.
 
 [@nabla/vite-plugin-eslint](https://github.com/nabla/vite-plugin-eslint) and [vite-plugin-checker](https://github.com/fi3ework/vite-plugin-checker) work along the same lines. The former lints in a worker only. The latter shows errors and warnings in the browser.
 
@@ -163,6 +165,8 @@ Environments without a DOM entry (mini-programs, SSR, headless tests) do not loa
 If the server returns an HTML entry and the runtime does not ping within the grace window, the plugin warns one time. It then writes to the terminal only.
 
 The panel follows the current results. A file that no longer reports a problem leaves the panel. A deleted file also leaves the panel. The panel keeps its scroll position when results update.
+
+The runtime requires Vite's WebSocket. If `server.hmr` or `server.ws` is `false`, the plugin logs one warning and uses Vite's native overlay or terminal output.
 
 ```js
 eslint({
@@ -231,6 +235,8 @@ Override the overlay's CSS variables. The keys are fixed:
 Lint the files matched by `include` once, in `buildStart`, to catch problems early. Runs in both `serve` and `build`.
 
 The scan results are reused by later transforms until a file changes, so each problem is reported once. With `fix: true`, the cache holds the post-fix results.
+
+In `serve`, the plugin logs lint errors and starts the dev server. In `build`, a lint error stops the build.
 
 Without a warm cache and with `lintInWorker` off, this makes the first Vite startup noticeably slower.
 

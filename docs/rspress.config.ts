@@ -72,7 +72,7 @@ export default defineConfig({
     ],
     editLink: {
       docRepoBaseUrl:
-        "https://github.com/ModyQyW/vite-plugin-eslint2/tree/main/docs",
+        "https://github.com/ModyQyW/vite-plugin-eslint2/tree/main/docs/docs",
     },
     lastUpdated: true,
     llmsUI: true,
