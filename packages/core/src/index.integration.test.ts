@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import type { ConfigEnv, Plugin, UserConfig } from "vite";
 import { build, createLogger, createServer, normalizePath } from "vite";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { WS_OVERLAY_EVENT, WS_RUNTIME_LOADED_EVENT } from "./constants";
@@ -21,6 +22,8 @@ import { makeCountingESLintSource } from "./test-fixtures";
 const coreRoot = path.resolve(import.meta.dirname, "..");
 const distEntry = path.join(coreRoot, "dist", "index.mjs");
 const RUNTIME_IMPORT_RE = /from\s+"(?<path>[^"]+vite-plugin-eslint2-runtime)"/u;
+const NON_CLONEABLE_OVERRIDE_RE =
+  /lintInWorker cannot pass non-cloneable option\(s\): overrideConfig/u;
 
 const countingESLintSource = makeCountingESLintSource({
   initLog: "init.log",
@@ -46,6 +49,7 @@ beforeAll(async () => {
 // These hooks are plain functions here. The test calls them in a chosen order
 // and checks the result, without a full Vite server.
 interface CallablePlugin {
+  buildEnd?: () => Promise<void>;
   buildStart?: () => Promise<void>;
   closeBundle?: () => void;
   configResolved?: (config: unknown) => void;
@@ -53,6 +57,27 @@ interface CallablePlugin {
   transform?: { handler: (code: unknown, id: string) => Promise<void> };
   transformIndexHtml?: () => unknown;
 }
+
+const fakeServer = () => {
+  const sent: { event: string; payload: unknown }[] = [];
+  const handlers = new Map<string, (...args: unknown[]) => void>();
+  const server = {
+    watcher: {
+      on: (event: string, handler: (...args: unknown[]) => void) => {
+        handlers.set(`watcher:${event}`, handler);
+      },
+    },
+    ws: {
+      on: (event: string, handler: (...args: unknown[]) => void) => {
+        handlers.set(event, handler);
+      },
+      send: (event: string, payload: unknown) => {
+        sent.push({ event, payload });
+      },
+    },
+  };
+  return { handlers, sent, server };
+};
 
 const makeProject = async (files: Record<string, string>) => {
   // Vite module ids use the real path. On macOS `tmpdir()` is a symlink under `/var`.
@@ -100,6 +125,35 @@ describe("plugin creation", () => {
     expect(() =>
       ESLintPlugin({ include: ["", "src/**/*.js"], test: true }),
     ).not.toThrow();
+  });
+
+  it("decides apply from process.env.VITEST, not config.mode", () => {
+    const applyPlugin = (plugin: Plugin, command: ConfigEnv["command"]) => {
+      const hook = plugin.apply;
+      if (typeof hook !== "function") {
+        throw new Error("apply hook is not a function");
+      }
+      const config: UserConfig = { mode: "test" };
+      const env: ConfigEnv = { command, mode: "test" };
+      return hook(config, env);
+    };
+    const original = process.env.VITEST;
+    try {
+      delete process.env.VITEST;
+      expect(applyPlugin(ESLintPlugin({}), "serve")).toBe(true);
+      expect(applyPlugin(ESLintPlugin({ build: true }), "build")).toBe(true);
+      expect(applyPlugin(ESLintPlugin({}), "build")).toBe(false);
+
+      process.env.VITEST = "true";
+      expect(applyPlugin(ESLintPlugin({}), "serve")).toBe(false);
+      expect(applyPlugin(ESLintPlugin({ test: true }), "serve")).toBe(true);
+    } finally {
+      if (original === undefined) {
+        delete process.env.VITEST;
+      } else {
+        process.env.VITEST = original;
+      }
+    }
   });
 });
 
@@ -370,9 +424,284 @@ describe("worker lifecycle", () => {
     expect(startFailures).toHaveLength(1);
     expect(String(startFailures[0]?.[0])).toContain("missing-eslint.mjs");
   });
+
+  it("stops the worker when a non-watch build fails", async () => {
+    const root = await makeProject({
+      "eslint.mjs": countingESLintSource,
+      "src/a.js": 'import "./missing.js";\nexport const a = 1;\n',
+    });
+    const countMessagePorts = () =>
+      process
+        .getActiveResourcesInfo()
+        .filter((resource) => resource === "MessagePort").length;
+    const baselinePorts = countMessagePorts();
+
+    await expect(
+      build({
+        build: {
+          rolldownOptions: { input: path.join(root, "src/a.js") },
+          write: false,
+        },
+        configFile: false,
+        logLevel: "silent",
+        plugins: [
+          ESLintPlugin({
+            build: true,
+            cache: false,
+            eslintPath: path.join(root, "eslint.mjs"),
+            lintInWorker: true,
+            test: true,
+          }),
+        ],
+        root,
+      }),
+    ).rejects.toThrow();
+
+    await vi.waitFor(() => {
+      expect(countMessagePorts()).toBe(baselinePorts);
+    });
+  });
+
+  it("rejects non-cloneable options with a clear option name", async () => {
+    const root = await makeProject({
+      "src/a.js": "export const a = 1;\n",
+    });
+    await expect(
+      build({
+        build: {
+          rolldownOptions: { input: path.join(root, "src/a.js") },
+          write: false,
+        },
+        configFile: false,
+        logLevel: "silent",
+        plugins: [
+          ESLintPlugin({
+            build: true,
+            cache: false,
+            lintInWorker: true,
+            overrideConfig: {
+              plugins: {
+                custom: {
+                  rules: {
+                    demo: {
+                      create: () => ({}),
+                    },
+                  },
+                },
+              },
+            },
+            test: true,
+          }),
+        ],
+        root,
+      }),
+    ).rejects.toThrow(NON_CLONEABLE_OVERRIDE_RE);
+  });
+
+  it("reports an unexpected worker exit once and recreates the worker", async () => {
+    const root = await makeProject({
+      "src/a.js": "export const a = 1;\n",
+      "flaky-eslint.mjs": `import { existsSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const exitedMarker = fileURLToPath(new URL("./exited-once.txt", import.meta.url));
+const lintMarker = fileURLToPath(new URL("./linted-once.txt", import.meta.url));
+
+if (!existsSync(exitedMarker)) {
+  writeFileSync(exitedMarker, "1");
+  process.exit(1);
+}
+
+export class ESLint {
+  async isPathIgnored() { return false; }
+  async lintFiles() {
+    writeFileSync(lintMarker, "1");
+    return [];
+  }
+  async loadFormatter() { return { format: async () => "" }; }
+  static async outputFixes() {}
+}
+`,
+    });
+    const error = vi.fn();
+    const warn = vi.fn();
+    const plugin = ESLintPlugin({
+      build: true,
+      cache: false,
+      eslintPath: "./flaky-eslint.mjs",
+      lintInWorker: true,
+      test: true,
+    }) as unknown as CallablePlugin;
+    plugin.configResolved?.({
+      command: "build",
+      logger: { error, warn },
+      root,
+    });
+    await plugin.buildStart?.();
+    await vi.waitFor(() => {
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining("exited unexpectedly with code 1"),
+        expect.anything(),
+      );
+    });
+
+    await plugin.transform?.handler(
+      "",
+      normalizePath(path.join(root, "src/a.js")),
+    );
+    await plugin.buildEnd?.();
+
+    expect(
+      error.mock.calls.filter(([message]) =>
+        String(message).includes("exited unexpectedly"),
+      ),
+    ).toHaveLength(1);
+    expect(warn).not.toHaveBeenCalled();
+    expect(await readFile(path.join(root, "linted-once.txt"), "utf8")).toBe(
+      "1",
+    );
+  });
+
+  it("warns when a serve worker does not flush within 10 s", async () => {
+    const root = await makeProject({
+      "src/a.js": "export const a = 1;\n",
+      "hanging-eslint.mjs": `export class ESLint {
+  async isPathIgnored() { return false; }
+  lintFiles() { return new Promise(() => {}); }
+  async loadFormatter() { return { format: async () => "" }; }
+  static async outputFixes() {}
+}
+`,
+    });
+    const warn = vi.fn();
+    const plugin = ESLintPlugin({
+      cache: false,
+      dev: true,
+      eslintPath: "./hanging-eslint.mjs",
+      lintInWorker: true,
+      test: true,
+    }) as unknown as CallablePlugin;
+    plugin.configResolved?.({
+      command: "serve",
+      logger: { warn },
+      root,
+    });
+    await plugin.buildStart?.();
+    await plugin.transform?.handler(
+      "",
+      normalizePath(path.join(root, "src/a.js")),
+    );
+
+    vi.useFakeTimers();
+    let ending: Promise<void> | undefined;
+    try {
+      ending = plugin.buildEnd?.();
+      await vi.advanceTimersByTimeAsync(10_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await ending;
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("did not finish within 10 s"),
+    );
+  });
+
+  it("does not emit overlay payloads from the worker in build mode", async () => {
+    const root = await makeProject({
+      "eslint.config.mjs":
+        "export default [{ rules: { 'no-unused-vars': 'error' } }];\n",
+      "formatter.mjs": "export default () => '';\n",
+      "src/a.js": "const unused = 1;\n",
+    });
+    const plugin = ESLintPlugin({
+      build: true,
+      cache: false,
+      customOverlay: true,
+      formatter: "./formatter.mjs",
+      lintInWorker: true,
+      test: true,
+    }) as unknown as CallablePlugin;
+    const { handlers, sent, server } = fakeServer();
+    plugin.configResolved?.({
+      base: "/",
+      command: "build",
+      logger: createLogger("silent"),
+      root,
+    });
+    plugin.configureServer?.(server);
+    handlers.get(WS_RUNTIME_LOADED_EVENT)?.();
+    await plugin.buildStart?.();
+    await plugin.transform?.handler(
+      "",
+      normalizePath(path.join(root, "src/a.js")),
+    );
+    await plugin.buildEnd?.();
+    expect(sent).toEqual([]);
+  });
 });
 
 describe("main thread", () => {
+  it("logs lint errors at serve startup without rejecting createServer", async ({
+    onTestFinished,
+  }) => {
+    const dir = await makeProject({
+      "eslint.config.mjs":
+        "export default [{ rules: { 'no-unused-vars': 'error' } }];\n",
+      "src/a.js": "const unusedValue = 1;\n",
+    });
+    const logger = createLogger("silent");
+    const errors = vi.spyOn(logger, "error");
+    const server = await createServer({
+      configFile: false,
+      customLogger: logger,
+      plugins: [
+        ESLintPlugin({
+          cache: false,
+          lintOnStart: true,
+          test: true,
+        }),
+      ],
+      root: dir,
+      server: { middlewareMode: true, ws: false },
+    });
+    onTestFinished(() => server.close());
+
+    expect(
+      errors.mock.calls.some(([message]) =>
+        String(message).includes("no-unused-vars"),
+      ),
+    ).toBe(true);
+  });
+
+  it("reports a missing eslintPath once when lintOnStart is true in serve", async ({
+    onTestFinished,
+  }) => {
+    const dir = await makeProject({ "src/a.js": "export const a = 1;\n" });
+    const logger = createLogger("silent");
+    const errors = vi.spyOn(logger, "error");
+    const server = await createServer({
+      configFile: false,
+      customLogger: logger,
+      plugins: [
+        ESLintPlugin({
+          eslintPath: path.join(dir, "missing-eslint.mjs"),
+          lintOnStart: true,
+          test: true,
+        }),
+      ],
+      root: dir,
+      server: { middlewareMode: true, ws: false },
+    });
+    onTestFinished(() => server.close());
+
+    const startFailures = errors.mock.calls.filter(([message]) =>
+      String(message).includes("Failed to initialize ESLint"),
+    );
+    expect(startFailures).toHaveLength(1);
+  });
+
   it("reports an ESLint start failure before the first lint", async ({
     onTestFinished,
   }) => {
@@ -451,6 +780,30 @@ describe("custom overlay", () => {
       },
     ]);
   });
+
+  it.each([
+    ["hmr", { hmr: false }],
+    ["ws", { ws: false }],
+  ])(
+    "disables the overlay and warns when server.%s is false",
+    (_, serverOptions) => {
+      const warn = vi.fn();
+      const plugin = ESLintPlugin({
+        customOverlay: true,
+        test: true,
+      }) as unknown as CallablePlugin;
+      plugin.configResolved?.({
+        command: "serve",
+        logger: { warn },
+        root: "/tmp",
+        server: serverOptions,
+      });
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("customOverlay needs Vite's WebSocket"),
+      );
+      expect(plugin.transformIndexHtml?.()).toBeUndefined();
+    },
+  );
 
   it("stops the degrade warning when the server closes early", () => {
     vi.useFakeTimers();

@@ -11,7 +11,7 @@ import {
   WS_OVERLAY_EVENT,
   WS_RUNTIME_LOADED_EVENT,
 } from "./constants";
-import type { EmitFn, Linter } from "./linter";
+import type { EmitFn, Linter, LinterContext } from "./linter";
 import { createLinter } from "./linter";
 import { deserializeError } from "./serialized-error";
 import type {
@@ -69,15 +69,16 @@ const getWorkerEnv = () => {
   return { ...process.env };
 };
 
-// How long `buildEnd` waits for the worker to finish its lint queue. A lint or a
-// formatter that never settles must not stop the build from closing.
+// `buildEnd` waits for the worker to finish pending lint jobs.
+// A hanging lint or formatter must not block shutdown.
+// Build waits up to 120 s; serve waits up to 10 s.
 const WORKER_FLUSH_TIMEOUT_MS = 120_000;
+const DEV_WORKER_FLUSH_TIMEOUT_MS = 10_000;
 
-// `buildEnd` must not stop the worker while it still runs lint jobs, or their
-// results are lost. Send a flush message, wait for the reply, then stop it.
-// Resolves `false` when the wait reaches `WORKER_FLUSH_TIMEOUT_MS`.
-// `Promise.withResolvers` needs Node 22; the published package also supports Node 20.19.
-const flushWorker = (target: Worker) =>
+// Send a flush message and wait for the worker reply before stopping the worker.
+// Returns `false` if the worker does not reply within `timeoutMs`.
+// `Promise.withResolvers` requires Node 22; this package supports Node 20.19.
+const flushWorker = (target: Worker, timeoutMs: number) =>
   new Promise<boolean>((finish) => {
     const settle = (flushed: boolean) => {
       clearTimeout(timer);
@@ -92,7 +93,7 @@ const flushWorker = (target: Worker) =>
         settle(true);
       }
     };
-    const timer = setTimeout(() => settle(false), WORKER_FLUSH_TIMEOUT_MS);
+    const timer = setTimeout(() => settle(false), timeoutMs);
     target.on("message", onMessage);
     target.once("error", onStop);
     target.once("exit", onStop);
@@ -105,9 +106,12 @@ export default function ESLintPlugin(
   const resolvedOptions = getOptions(userOptions);
   const options = resolvedOptions.plugin;
   const customOverlayEnabled = options.customOverlay !== false;
+  let overlayActive = customOverlayEnabled;
 
   let worker: Worker | undefined;
-  let linter: Linter;
+  let workerOptionsValidated = false;
+  const terminatingWorkers = new WeakSet<Worker>();
+  let linter: Linter | undefined;
   // Vite logger captured in configResolved; reused by the worker path's emit.
   let logger: Vite.Logger | undefined;
   // Dev server captured in configureServer, used by the worker path to push
@@ -173,7 +177,7 @@ export default function ESLintPlugin(
     server: Vite.ViteDevServer,
     payload: OverlayPayload | undefined,
   ) => {
-    if (!customOverlayEnabled) {
+    if (!overlayActive) {
       return;
     }
     pendingPayload = payload;
@@ -232,11 +236,19 @@ export default function ESLintPlugin(
       return;
     }
     worker = undefined;
+    terminatingWorkers.add(currentWorker);
     await currentWorker.terminate();
   };
 
   // ESLint start failures must reach the terminal even when no lint runs yet.
+  const reportedErrors = new WeakSet<object>();
   const reportError = (error: unknown) => {
+    if (typeof error === "object" && error !== null) {
+      if (reportedErrors.has(error)) {
+        return;
+      }
+      reportedErrors.add(error);
+    }
     const normalized =
       error instanceof Error ? error : new Error(String(error));
     const message = `[${PLUGIN_NAME}] ${formatErrorMessage(normalized)}`;
@@ -247,11 +259,95 @@ export default function ESLintPlugin(
     }
   };
 
+  // In serve `buildStart`, Vite's PluginContext `error()` throws and rejects `createServer`.
+  // Pass this logger adapter so the dev server starts and prints lint errors.
+  const makeLogContext = (): LinterContext | undefined => {
+    if (!logger) {
+      return undefined;
+    }
+    const currentLogger = logger;
+    return {
+      error: (text) => currentLogger.error(text),
+      warn: (text) => currentLogger.warn(text),
+    };
+  };
+
+  // Create the worker on demand so the next lint replaces a crashed worker.
+  // Check options with `structuredClone` once and report blocked key names.
+  const ensureWorker = () => {
+    if (worker && worker.threadId !== -1) {
+      return worker;
+    }
+    if (!workerOptionsValidated) {
+      const blocked = Object.entries({
+        ...resolvedOptions.plugin,
+        ...resolvedOptions.eslint,
+      })
+        .filter(([, value]) => {
+          try {
+            structuredClone(value);
+            return false;
+          } catch {
+            return true;
+          }
+        })
+        .map(([key]) => key);
+      if (blocked.length > 0) {
+        throw new Error(
+          `[${PLUGIN_NAME}] lintInWorker cannot pass non-cloneable option(s): ${blocked.join(", ")}. ` +
+            "Use module path strings or disable lintInWorker.",
+        );
+      }
+      workerOptionsValidated = true;
+    }
+    debug("Initialize worker");
+    const createdWorker = new Worker(resolve(__dirname, `worker${ext}`), {
+      workerData: {
+        options: resolvedOptions,
+        overlayActive: overlayActive && resolvedCommand === "serve",
+        root: resolvedRoot,
+      },
+      env: getWorkerEnv(),
+    });
+    let failed = false;
+    createdWorker.on("message", (message: WorkerResponse) => {
+      if (message.type === "error") {
+        reportError(deserializeError(message.error));
+        return;
+      }
+      // The runtime can load after this message. `routeOverlayPayload`
+      // keeps the payload and the degrade warning in one place.
+      if (message.type === "overlay-payload") {
+        routeOverlayPayload(message.payload);
+      }
+    });
+    createdWorker.on("error", (error) => {
+      failed = true;
+      reportError(error);
+    });
+    createdWorker.on("exit", (code) => {
+      if (worker === createdWorker) {
+        worker = undefined;
+      }
+      if (!(failed || terminatingWorkers.has(createdWorker)) && code !== 0) {
+        reportError(
+          new Error(
+            `[${PLUGIN_NAME}] the lint worker exited unexpectedly with code ${code}.`,
+          ),
+        );
+      }
+    });
+    worker = createdWorker;
+    return createdWorker;
+  };
+
   const plugin: Vite.Plugin = {
     name: PLUGIN_NAME,
-    apply(config, { command }) {
+    apply(_config, { command }) {
       debug("==== apply hook ====");
-      if (config.mode === "test" || process.env.VITEST) {
+      // Vitest sets `VITEST=true` before Vite loads the config.
+      // A plain `vite --mode test` command does not run under Vitest.
+      if (process.env.VITEST) {
         return options.test;
       }
       const shouldApply =
@@ -268,6 +364,16 @@ export default function ESLintPlugin(
       const build = config.build as Vite.BuildOptions | undefined;
       isWatchMode = config.command === "build" && Boolean(build?.watch);
       setTransformIdFilter(config.root);
+      if (
+        customOverlayEnabled &&
+        resolvedCommand === "serve" &&
+        (config.server?.hmr === false || config.server?.ws === false)
+      ) {
+        overlayActive = false;
+        logger?.warn(
+          `[${PLUGIN_NAME}] customOverlay needs Vite's WebSocket, but server.hmr or server.ws is disabled. Falling back to Vite's native overlay or terminal output. Set customOverlay: false to silence this.`,
+        );
+      }
     },
     configureServer(server) {
       devServerRef = server;
@@ -289,7 +395,7 @@ export default function ESLintPlugin(
           linter?.invalidate(file);
         }
       });
-      if (!customOverlayEnabled) {
+      if (!overlayActive) {
         return;
       }
       // Listen for the runtime-loaded ping; gate pushes on it.
@@ -310,37 +416,7 @@ export default function ESLintPlugin(
       debug("==== buildStart hook ====");
       // initialize worker
       if (options.lintInWorker) {
-        let currentWorker = worker;
-        if (!currentWorker || currentWorker.threadId === -1) {
-          debug("Initialize worker");
-          currentWorker = new Worker(resolve(__dirname, `worker${ext}`), {
-            workerData: { options: resolvedOptions, root: resolvedRoot },
-            env: getWorkerEnv(),
-          });
-          worker = currentWorker;
-          currentWorker.on("message", (message: WorkerResponse) => {
-            if (message.type === "error") {
-              reportError(deserializeError(message.error));
-              return;
-            }
-            // The runtime can load after this message. `routeOverlayPayload`
-            // keeps the payload and the degrade warning in one place.
-            if (message.type === "overlay-payload") {
-              routeOverlayPayload(message.payload);
-            }
-          });
-          currentWorker.on("error", (error) => {
-            reportError(error);
-            if (worker === currentWorker) {
-              worker = undefined;
-            }
-          });
-          currentWorker.on("exit", () => {
-            if (worker === currentWorker) {
-              worker = undefined;
-            }
-          });
-        }
+        const currentWorker = ensureWorker();
         currentWorker.postMessage({ type: "reset" } satisfies WorkerRequest);
         return;
       }
@@ -352,7 +428,7 @@ export default function ESLintPlugin(
         // serve + customOverlay: swap in the logger emit adapter so the native
         // overlay is replaced. Build mode keeps native context.error, no adapter.
         const useCustomOverlayInServe =
-          customOverlayEnabled && resolvedCommand === "serve";
+          overlayActive && resolvedCommand === "serve";
         linter = createLinter(
           resolvedOptions,
           {
@@ -368,7 +444,15 @@ export default function ESLintPlugin(
       // lint on start if needed
       if (options.lintOnStart) {
         debug("Lint on start");
-        await linter.lintAll(this);
+        if (resolvedCommand === "serve") {
+          try {
+            await linter.lintAll(makeLogContext());
+          } catch (error) {
+            reportError(error);
+          }
+        } else {
+          await linter.lintAll(this);
+        }
       }
     },
     resolveId(id) {
@@ -384,7 +468,7 @@ export default function ESLintPlugin(
     transformIndexHtml() {
       // Only inject in serve (dev). Build mode produces static output and the
       // overlay is a dev feedback tool; build keeps native context.error.
-      if (options.customOverlay === false) {
+      if (!overlayActive) {
         return;
       }
       if (resolvedCommand !== "serve") {
@@ -415,7 +499,14 @@ export default function ESLintPlugin(
         debug("==== transform hook ====");
         // worker
         if (options.lintInWorker) {
-          worker?.postMessage({ type: "lint", id } satisfies WorkerRequest);
+          const currentWorker = ensureWorker();
+          currentWorker.postMessage({
+            type: "lint",
+            id,
+          } satisfies WorkerRequest);
+          return;
+        }
+        if (!linter) {
           return;
         }
         return await linter.lint(id, this);
@@ -433,16 +524,26 @@ export default function ESLintPlugin(
         }
         return;
       }
-      if (await flushWorker(currentWorker)) {
+      const timeoutMs =
+        resolvedCommand === "serve"
+          ? DEV_WORKER_FLUSH_TIMEOUT_MS
+          : WORKER_FLUSH_TIMEOUT_MS;
+      const flushed = await flushWorker(currentWorker, timeoutMs);
+      if (!flushed) {
+        logger?.warn(
+          `[${PLUGIN_NAME}] the lint worker did not finish within ${timeoutMs / 1000} s. ` +
+            "The plugin stopped it. Some lint results can be missing.",
+        );
+      }
+      // Watch mode keeps a flushed worker for the next rebuild.
+      // Stop a timed-out worker so the next rebuild creates a new one.
+      if (flushed && isWatchMode) {
         return;
       }
-      logger?.warn(
-        `[${PLUGIN_NAME}] the lint worker did not finish within ${WORKER_FLUSH_TIMEOUT_MS / 1000} s. ` +
-          "The plugin stopped it. Some lint results can be missing.",
-      );
       if (worker === currentWorker) {
         worker = undefined;
       }
+      terminatingWorkers.add(currentWorker);
       await currentWorker.terminate();
     },
     async closeBundle() {

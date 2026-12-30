@@ -1,7 +1,6 @@
 import { isAbsolute, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import pico from "picocolors";
-import type * as Vite from "vite";
 import { createFilter, normalizePath } from "vite";
 import { createBatchScheduler } from "./batch-scheduler";
 import {
@@ -26,14 +25,21 @@ import type {
 } from "./types";
 import { normalizePatterns } from "./utils";
 
+// The linter uses only the logging methods of Vite's PluginContext.
+// This small interface lets serve buildStart pass a logger adapter that does not throw during startup.
+export interface LinterContext {
+  error: (text: string) => void;
+  warn: (text: string) => void;
+}
+
 // `context` arrives per call instead of being captured, because Vite runs transform
 // hooks concurrently: a shared context would be overwritten between concurrent
 // lints and emit to the wrong module's PluginContext. Adapters pass `this` at call
 // time; the worker passes nothing and emits to stdout.
 export interface Linter {
   invalidate: (id: string) => void;
-  lint: (id: string, context?: Vite.Rolldown.PluginContext) => Promise<void>;
-  lintAll: (context?: Vite.Rolldown.PluginContext) => Promise<void>;
+  lint: (id: string, context?: LinterContext) => Promise<void>;
+  lintAll: (context?: LinterContext) => Promise<void>;
   lintMany: (ids: string[]) => Promise<void>;
   /** Drop the overlay entry and scan cache of a deleted file or directory. */
   remove: (id: string) => void;
@@ -49,7 +55,7 @@ export type EmitFn = (params: {
   formattedText: string;
   textType: TextType;
   // Present in non-worker serve/build paths; absent in worker (stdout-only).
-  context?: Vite.Rolldown.PluginContext;
+  context?: LinterContext;
 }) => void;
 
 /**
@@ -164,11 +170,7 @@ const filterESLintLintResults = (results: ESLintLintResults) =>
 const colorize = (text: string, textType: TextType) =>
   pico[COLOR_MAPPING[textType]](text);
 
-const log = (
-  text: string,
-  textType: TextType,
-  context?: Vite.Rolldown.PluginContext,
-) => {
+const log = (text: string, textType: TextType, context?: LinterContext) => {
   console.log("");
   if (context) {
     if (textType === "error") {
@@ -242,7 +244,7 @@ const report = async (
   results: ESLintLintResults,
   formatter: ESLintFormatter,
   textType: TextType,
-  context: Vite.Rolldown.PluginContext | undefined,
+  context: LinterContext | undefined,
   emit: EmitFn | undefined,
 ) => {
   const formattedText = await formatter.format(results);
@@ -511,7 +513,7 @@ export function createLinter(
 
   const lintFiles = async (
     files: FilterPattern,
-    context?: Vite.Rolldown.PluginContext,
+    context?: LinterContext,
     full = false,
     callsByFile?: Map<string, PendingLintCall[]>,
   ): Promise<Map<string, unknown>> => {
@@ -582,7 +584,7 @@ export function createLinter(
   };
 
   let lintAllPromise: Promise<void> | undefined;
-  const lintAll = (context?: Vite.Rolldown.PluginContext): Promise<void> => {
+  const lintAll = (context?: LinterContext): Promise<void> => {
     if (plugin.lintDirtyOnly) {
       return lintFiles(projectFiles, context, true).then(() => undefined);
     }
@@ -602,7 +604,7 @@ export function createLinter(
   };
 
   interface PendingLintCall {
-    context?: Vite.Rolldown.PluginContext;
+    context?: LinterContext;
     id: string;
     reject: (error: unknown) => void;
     resolve: () => void;

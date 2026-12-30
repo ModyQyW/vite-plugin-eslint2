@@ -11,6 +11,7 @@ const debug = createDebug(`${PLUGIN_NAME}:worker`);
 
 const options = workerData.options as ResolvedOptions;
 const { plugin } = options;
+const overlayActive = Boolean(workerData.overlayActive);
 const root = workerData.root as string | undefined;
 
 // Errors reach the main thread, which owns the logger. A failed ESLint start
@@ -27,10 +28,9 @@ const postError = (error: unknown) => {
   } satisfies WorkerResponse);
 };
 
-// With the custom overlay on, the structured payload goes to the main thread over
-// parentPort, which pushes it to the browser. The terminal keeps using stdout
-// because no `emit` adapter is passed here, so `report` falls back to `log()`.
-const onOverlayPayload: OverlayPayloadSink | undefined = plugin.customOverlay
+// Post structured payloads to the main thread only when `overlayActive` is true.
+// Terminal output goes to stdout because the worker passes no `emit` adapter.
+const onOverlayPayload: OverlayPayloadSink | undefined = overlayActive
   ? (payload) =>
       parentPort?.postMessage({
         type: "overlay-payload",
