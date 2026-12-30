@@ -468,6 +468,9 @@ export default function ESLintPlugin(
 }
 
 export type {
+  CustomOverlayOptions,
   ESLintPluginOptions,
   ESLintPluginUserOptions,
+  FilterPattern,
+  ThemeKey,
 } from "./types";
