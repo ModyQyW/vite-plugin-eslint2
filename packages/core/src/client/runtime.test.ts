@@ -233,4 +233,51 @@ describe("overlay runtime", () => {
 
     expect(panel.scrollTop).toBe(120);
   });
+
+  it("disables the badge when clean and ignores clicks without breaking initialIsOpen", () => {
+    const element = mountOverlay();
+    const badge = shadowPart<HTMLButtonElement>(element, ".badge");
+    const panel = shadowPart<HTMLDivElement>(element, ".panel");
+    if (!(badge && panel)) {
+      throw new Error("overlay shell is missing");
+    }
+
+    expect(badge.disabled).toBe(true);
+    badge.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(panel.classList.contains("open")).toBe(false);
+
+    element.setPayload(makePayload("warning"));
+    expect(badge.disabled).toBe(false);
+    expect(panel.classList.contains("open")).toBe(false);
+
+    element.setPayload(makePayload("error"));
+    expect(panel.classList.contains("open")).toBe(true);
+  });
+
+  it("closes an open panel on Escape and cleans up the keydown listener on disconnect", () => {
+    const element = mountOverlay();
+    const badge = shadowPart<HTMLButtonElement>(element, ".badge");
+    const panel = shadowPart<HTMLDivElement>(element, ".panel");
+    if (!(badge && panel)) {
+      throw new Error("overlay shell is missing");
+    }
+
+    element.setPayload(makePayload("error"));
+    expect(panel.classList.contains("open")).toBe(true);
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(panel.classList.contains("open")).toBe(false);
+    expect(badge.getAttribute("aria-expanded")).toBe("false");
+
+    // Subsequent error updates stay closed after Escape.
+    element.setPayload(makePayload("error", "still broken"));
+    expect(panel.classList.contains("open")).toBe(false);
+
+    const removeListener = vi.spyOn(document, "removeEventListener");
+    element.remove();
+    expect(removeListener).toHaveBeenCalledWith(
+      "keydown",
+      expect.any(Function),
+    );
+  });
 });

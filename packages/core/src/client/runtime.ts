@@ -45,7 +45,21 @@ class VitePluginESLint2Overlay extends HTMLElement {
 
   connectedCallback() {
     this.renderShell();
+    document.addEventListener("keydown", this.onKeyDown);
   }
+
+  disconnectedCallback() {
+    document.removeEventListener("keydown", this.onKeyDown);
+  }
+
+  private readonly onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || !this.isOpen) {
+      return;
+    }
+    this.userToggled = true;
+    this.isOpen = false;
+    this.renderBody();
+  };
 
   private get hasError(): boolean {
     return (
@@ -98,6 +112,10 @@ class VitePluginESLint2Overlay extends HTMLElement {
   private userToggled = false;
 
   private toggle() {
+    const { errors, warnings } = this.totalCount;
+    if (errors + warnings === 0) {
+      return;
+    }
     this.userToggled = true;
     this.isOpen = !this.isOpen;
     this.renderBody();
@@ -141,6 +159,13 @@ class VitePluginESLint2Overlay extends HTMLElement {
           line-height: 1;
           box-shadow: 0 2px 8px rgba(0,0,0,0.35);
         }
+        .badge:disabled {
+          cursor: default;
+        }
+        .badge:focus-visible {
+          outline: 2px solid var(--vite-plugin-eslint2-text);
+          outline-offset: 2px;
+        }
         .badge .dot {
           width: 8px;
           height: 8px;
@@ -170,6 +195,12 @@ class VitePluginESLint2Overlay extends HTMLElement {
           visibility: visible;
           transform: translateY(0);
           pointer-events: auto;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .panel {
+            transition: none;
+            transform: none;
+          }
         }
         .file {
           padding: 10px 16px;
@@ -210,11 +241,6 @@ class VitePluginESLint2Overlay extends HTMLElement {
         .msg .rule {
           opacity: 0.55;
           font-style: italic;
-        }
-        .empty {
-          padding: 16px;
-          opacity: 0.6;
-          font-size: 13px;
         }
       </style>
       <button type="button" class="badge" part="badge" aria-controls="panel" aria-expanded="false">
@@ -257,15 +283,17 @@ class VitePluginESLint2Overlay extends HTMLElement {
       label.textContent = "ESLint";
     }
 
+    const total = errors + warnings;
+    badge.disabled = total === 0;
     // biome-ignore lint/suspicious/noUnnecessaryConditions: `isOpen` is reassigned in `setPayload`, `toggle` and `renderShell`; Biome reads the field initializer as a constant.
-    const expanded = this.isOpen && errors + warnings > 0;
+    const expanded = this.isOpen && total > 0;
     panel.classList.toggle("open", expanded);
     // Screen readers read the panel state from the badge.
     badge.setAttribute("aria-expanded", String(expanded));
 
-    // biome-ignore lint/suspicious/noUnnecessaryConditions: `isOpen` is reassigned in `setPayload`, `toggle` and `renderShell`; Biome reads the field initializer as a constant.
-    if (!this.isOpen || errors + warnings === 0 || !this.payload) {
-      panel.innerHTML = `<div class="empty">No problems</div>`;
+    // biome-ignore lint/suspicious/noUnnecessaryConditions: `expanded` depends on `isOpen`, which is reassigned at runtime.
+    if (!(expanded && this.payload)) {
+      panel.innerHTML = "";
       return;
     }
 
