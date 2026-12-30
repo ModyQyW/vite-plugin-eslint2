@@ -92,7 +92,7 @@
 - 引入：v1.0.0
 - 变化：v2.0.0，只接受字符串，不再接受正则表达式。默认值改为 `['node_modules', 'virtual:']`。
 - 变化：v6.0.0，相对模式按 Vite root 解析。更早的版本按工作目录解析。
-- 变化：未发布，默认值改为 `['**/node_modules/**']`，会排除嵌套的 `node_modules` 目录。
+- 变化：v6.0.1，默认值改为 `['**/node_modules/**']`，会排除嵌套的 `node_modules` 目录。
 
 不要校验的文件。除非 `include` 和 `exclude` 的范围有重合，一般不用改。
 
@@ -112,7 +112,7 @@
 - 默认值：`"eslint"`
 - 引入：v1.1.0
 
-用哪个 ESLint 校验。底层是[动态导入](https://javascript.info/modules-dynamic-imports)，请先看 [server.fs](https://cn.vitejs.dev/config/server-options#server-fs-allow)。
+用哪个 ESLint 校验。底层在 Node.js 中通过[动态导入](https://javascript.info/modules-dynamic-imports)加载。
 
 指向另一个导出同样 API 的模块，就能用包装过的 ESLint 校验。该模块要导出 `ESLint` 或 `loadESLint`。
 
@@ -134,7 +134,7 @@
 
 在 [worker](https://nodejs.org/api/worker_threads.html#portpostmessagevalue-transferlist) 里校验。
 
-这样 Vite 构建更快，代价是没有错误遮罩，终端里报错时构建也不会停。
+这样 Vite 构建更快，代价是没有 Vite 原生错误遮罩（需要浏览器遮罩可开启 `customOverlay: true`），终端里报错时构建也不会停。
 
 短时间内到达的并发 transform ID 会合并成一次 `lintFiles` 调用。构建收尾时会等 worker 跑完手头的校验任务再停掉它，最多等 120 秒。超过这个时间，插件会停掉 worker，并警告说可能有结果缺失。watch 模式下 worker 会跨构建复用，等到 watcher 关闭时再停掉。
 

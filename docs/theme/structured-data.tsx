@@ -37,7 +37,8 @@ const StructuredData = () => {
               "@type": "ListItem",
               position: 1,
               name: page.lang === "zh" ? "首页" : "Home",
-              item: `${SITE_ORIGIN}/`,
+              item:
+                page.lang === "zh" ? `${SITE_ORIGIN}/zh/` : `${SITE_ORIGIN}/`,
             },
             { "@type": "ListItem", position: 2, name: page.title, item: url },
           ],

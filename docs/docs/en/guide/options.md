@@ -92,7 +92,7 @@ Empty strings are ignored. If no pattern remains, the plugin lints nothing, even
 - Since: v1.0.0
 - Changed: v2.0.0 — accepts strings only, no regular expressions. The default became `['node_modules', 'virtual:']`.
 - Changed: v6.0.0 — relative patterns resolve against the Vite root. Earlier releases resolved them against the working directory.
-- Changed: unreleased — the default became `['**/node_modules/**']`, which excludes nested `node_modules` directories.
+- Changed: v6.0.1 — the default became `['**/node_modules/**']`, which excludes nested `node_modules` directories.
 
 The files you do not want linted. You rarely need to change it, unless `include` and `exclude` overlap.
 
@@ -112,7 +112,7 @@ With `lintOnStart` on or `lintDirtyOnly` off, this value is not passed to ESLint
 - Default: `"eslint"`
 - Since: v1.1.0
 
-Which ESLint to lint with. Loaded through [dynamic import](https://javascript.info/modules-dynamic-imports), so read [server.fs](https://vite.dev/config/server-options#server-fs-allow) first.
+Which ESLint to lint with. Loaded in Node.js through [dynamic import](https://javascript.info/modules-dynamic-imports).
 
 Point it at another module that exports the same API to lint with a wrapped ESLint. It must export `ESLint` or `loadESLint`.
 
@@ -134,7 +134,7 @@ Name or path of a formatter, [loaded](https://eslint.org/docs/latest/integrate/n
 
 Lint in a [worker thread](https://nodejs.org/api/worker_threads.html#portpostmessagevalue-transferlist).
 
-Vite builds faster this way. The trade-off: no error overlay, and the build is not stopped even when the terminal shows errors.
+Vite builds faster this way. The trade-off: no Vite native error overlay (set `customOverlay: true` for a browser overlay), and the build is not stopped even when the terminal shows errors.
 
 Concurrent transform ids are batched in a short window and linted in one `lintFiles` call. The build waits for the worker to finish its lint jobs before it stops the worker. The wait is limited to 120 s. After that, the plugin stops the worker and warns that results can be missing. In watch mode the worker stays alive across rebuilds and stops when the watcher closes.
 

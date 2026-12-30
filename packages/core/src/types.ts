@@ -98,13 +98,13 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    */
   emitWarningAsError: boolean;
   /**
-   * Which ESLint to lint with. Loaded through [dynamic import](https://javascript.info/modules-dynamic-imports), so read [server.fs](https://vite.dev/config/server-options#server-fs-allow) first.
+   * Which ESLint to lint with. Loaded in Node.js through [dynamic import](https://javascript.info/modules-dynamic-imports).
    *
    * Point it at another module that exports the same API to lint with a wrapped ESLint. It must export `ESLint` or `loadESLint`.
    *
    * A bare package name or `file:` URL is used as is. Relative and absolute paths resolve against the Vite root.
    *
-   * 指向另一个导出同样 API 的模块，就能用包装过的 ESLint 校验。该模块要导出 `ESLint` 或 `loadESLint`。
+   * 指向另一个导出同样 API 的模块，就能用包装过的 ESLint 校验。该模块要导出 `ESLint` 或 `loadESLint`。在 Node.js 中通过[动态导入](https://javascript.info/modules-dynamic-imports)加载。
    *
    * 裸包名和 `file:` URL 原样使用。相对路径和绝对路径按 Vite 的 root 解析。
    *
@@ -131,6 +131,8 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    * 模式使用 [Picomatch 4](https://github.com/micromatch/picomatch/tree/4.0.7) 语法，匹配完整路径。要排除目录，请写 `dist/**`；只写目录名 `dist` 只匹配这个路径本身。
    *
    * 打开 `lintOnStart` 或关掉 `lintDirtyOnly` 后，这个值不会传给 ESLint，把模式写进 `include` 里。它照样决定哪些结果会上报、会被修复。
+   *
+   * @default ["**\/node_modules/**"]
    */
   exclude: FilterPattern;
   /**
@@ -169,6 +171,8 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    * 不要在模式开头使用 `!`。这里不支持否定模式，请改用 `exclude`。
    *
    * 空字符串会被忽略。如果最后没有任何模式，插件不校验任何文件，即使打开了 `lintOnStart` 或关掉了 `lintDirtyOnly`。
+   *
+   * @default ["src/**\/*.{js,jsx,ts,tsx,vue,svelte}"]
    */
   include: FilterPattern;
   /**
@@ -190,7 +194,7 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
   /**
    * Lint in a [worker thread](https://nodejs.org/api/worker_threads.html#portpostmessagevalue-transferlist).
    *
-   * Vite builds faster this way. The trade-off: no error overlay, and the build is not stopped even when the terminal shows errors.
+   * Vite builds faster this way. The trade-off: no Vite native error overlay (set `customOverlay: true` for a browser overlay), and the build is not stopped even when the terminal shows errors.
    *
    * Concurrent transform ids are batched in a short window and linted in one `lintFiles` call. The build waits for the worker to finish its lint jobs before it stops the worker. The wait is limited to 120 s. After that, the plugin stops the worker and warns that results can be missing. In watch mode the worker stays alive across rebuilds and stops when the watcher closes.
    *
@@ -198,7 +202,7 @@ export interface ESLintPluginOptions extends ESLint.ESLint.Options {
    *
    * 在 [worker](https://nodejs.org/api/worker_threads.html#portpostmessagevalue-transferlist) 里校验。
    *
-   * 这样 Vite 构建更快，代价是没有错误遮罩，终端里报错时构建也不会停。
+   * 这样 Vite 构建更快，代价是没有 Vite 原生错误遮罩（需要浏览器遮罩可开启 `customOverlay: true`），终端里报错时构建也不会停。
    *
    * 短时间内到达的并发 transform ID 会合并成一次 `lintFiles` 调用。构建收尾时会等 worker 跑完手头的校验任务再停掉它，最多等 120 秒。超过这个时间，插件会停掉 worker，并警告说可能有结果缺失。watch 模式下 worker 会跨构建复用，等到 watcher 关闭时再停掉。
    *

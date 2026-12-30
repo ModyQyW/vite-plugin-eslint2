@@ -48,7 +48,7 @@ ESLint 10 uses flat config. `overrideConfig` takes flat config objects, and `ove
 
 ### Defaults
 
-No default changed between 5.x and 6.0.0. The unreleased changes set the default `exclude` to `['**/node_modules/**']`, which excludes nested `node_modules` directories; set `exclude: ['node_modules', 'virtual:']` to keep the 6.0.0 default. [Options](./options) records each option and its history.
+No default changed between 5.x and 6.0.0. v6.0.1 set the default `exclude` to `['**/node_modules/**']`, which excludes nested `node_modules` directories; set `exclude: ['node_modules', 'virtual:']` to keep the 6.0.0 default. [Options](./options) records each option and its history.
 
 ## To 5.0
 
