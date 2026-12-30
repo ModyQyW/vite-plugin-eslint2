@@ -12,7 +12,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ConfigEnv, Plugin, UserConfig } from "vite";
 import { build, createLogger, createServer, normalizePath } from "vite";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { WS_OVERLAY_EVENT, WS_RUNTIME_LOADED_EVENT } from "./constants";
 import type ESLintPluginFactory from "./index";
 import { makeCountingESLintSource } from "./test-fixtures";
@@ -31,7 +31,6 @@ const countingESLintSource = makeCountingESLintSource({
 });
 
 let ESLintPlugin: typeof ESLintPluginFactory;
-const createdDirs: string[] = [];
 
 beforeAll(async () => {
   execFileSync("pnpm", ["exec", "tsdown"], {
@@ -84,7 +83,8 @@ const makeProject = async (files: Record<string, string>) => {
   const dir = await mkdtemp(
     path.join(await realpath(tmpdir()), "vite-plugin-eslint2-index-"),
   );
-  createdDirs.push(dir);
+  // Register before watchers or dev servers so LIFO teardown closes them first.
+  onTestFinished(() => rm(dir, { force: true, recursive: true }));
   await Promise.all(
     Object.entries(files).map(async ([name, content]) => {
       const filePath = path.join(dir, name);
@@ -111,13 +111,6 @@ const makeNextBuild = (watcher: BuildWatcher) => () => {
   });
   return promise;
 };
-
-afterEach(async () => {
-  await Promise.all(
-    createdDirs.map((dir) => rm(dir, { force: true, recursive: true })),
-  );
-  createdDirs.length = 0;
-});
 
 describe("plugin creation", () => {
   it("accepts an empty include pattern", () => {
@@ -196,9 +189,7 @@ describe("Vite build", () => {
     }
   });
 
-  it("reuses the linter across watch rebuilds and resets scan caches", async ({
-    onTestFinished,
-  }) => {
+  it("reuses the linter across watch rebuilds and resets scan caches", async () => {
     const root = await makeProject({
       "eslint.mjs": countingESLintSource,
       "src/a.js": "export const a = 1;\n",
@@ -283,9 +274,7 @@ describe("Vite build", () => {
 });
 
 describe("worker lifecycle", () => {
-  it("flushes one full-project scan per watch build", async ({
-    onTestFinished,
-  }) => {
+  it("flushes one full-project scan per watch build", async () => {
     const root = await makeProject({
       "eslint.config.mjs":
         "export default [{ rules: { 'no-unused-vars': 'error' } }];\n",
@@ -338,9 +327,7 @@ describe("worker lifecycle", () => {
     ]);
   });
 
-  it("reuses one worker and ESLint instance across watch rebuilds", async ({
-    onTestFinished,
-  }) => {
+  it("reuses one worker and ESLint instance across watch rebuilds", async () => {
     const root = await makeProject({
       "eslint.mjs": countingESLintSource,
       "src/a.js": "export const a = 1;\n",
@@ -643,9 +630,7 @@ export class ESLint {
 });
 
 describe("main thread", () => {
-  it("logs lint errors at serve startup without rejecting createServer", async ({
-    onTestFinished,
-  }) => {
+  it("logs lint errors at serve startup without rejecting createServer", async () => {
     const dir = await makeProject({
       "eslint.config.mjs":
         "export default [{ rules: { 'no-unused-vars': 'error' } }];\n",
@@ -675,9 +660,7 @@ describe("main thread", () => {
     ).toBe(true);
   });
 
-  it("reports a missing eslintPath once when lintOnStart is true in serve", async ({
-    onTestFinished,
-  }) => {
+  it("reports a missing eslintPath once when lintOnStart is true in serve", async () => {
     const dir = await makeProject({ "src/a.js": "export const a = 1;\n" });
     const logger = createLogger("silent");
     const errors = vi.spyOn(logger, "error");
@@ -702,9 +685,7 @@ describe("main thread", () => {
     expect(startFailures).toHaveLength(1);
   });
 
-  it("reports an ESLint start failure before the first lint", async ({
-    onTestFinished,
-  }) => {
+  it("reports an ESLint start failure before the first lint", async () => {
     const dir = await makeProject({ "src/a.js": "export const a = 1;\n" });
     const logger = createLogger("silent");
     const errors = vi.spyOn(logger, "error");
@@ -875,9 +856,7 @@ describe("custom overlay", () => {
     expect(sent.at(-1)?.payload).toBeUndefined();
   });
 
-  it("loads the runtime under a non-root Vite base", async ({
-    onTestFinished,
-  }) => {
+  it("loads the runtime under a non-root Vite base", async () => {
     const root = await makeProject({
       "eslint.config.mjs":
         "export default [{ rules: { 'no-unused-vars': 'error' } }];\n",
@@ -918,9 +897,7 @@ describe("custom overlay", () => {
 });
 
 describe("batch isolation and dev lifecycle", () => {
-  it("isolates errors per file in concurrent transform batches", async ({
-    onTestFinished,
-  }) => {
+  it("isolates errors per file in concurrent transform batches", async () => {
     const root = await makeProject({
       "eslint.config.mjs":
         "export default [{ rules: { 'no-unused-vars': 'error' } }];\n",
@@ -956,9 +933,7 @@ describe("batch isolation and dev lifecycle", () => {
     }
   });
 
-  it("resets the full scan cache when a failing file is deleted in lintDirtyOnly: false", async ({
-    onTestFinished,
-  }) => {
+  it("resets the full scan cache when a failing file is deleted in lintDirtyOnly: false", async () => {
     const root = await makeProject({
       "eslint.config.mjs":
         "export default [{ rules: { 'no-unused-vars': 'error' } }];\n",
