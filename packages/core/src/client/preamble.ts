@@ -1,16 +1,14 @@
 import { RUNTIME_CLIENT_RUNTIME_PATH } from "../constants";
 import type { CustomOverlayOptions } from "../types";
 
+const TRAILING_SLASH = /\/$/u;
+
 /**
- * Build the inline script that boots the custom overlay.
+ * Build the inline script that starts the custom overlay.
  *
- * The script imports the runtime virtual module (handled by the plugin's
- * `resolveId` and `load` hooks) and calls `inject()` with the resolved overlay
- * config. The config is JSON-serialized into the script, so no extra request is
- * needed.
- *
- * vite-plugin-checker boots its overlay the same way, minus the reconnect and
- * buffer protocol a single linter does not need.
+ * The script imports the runtime virtual module that `resolveId` and `load` serve.
+ * The script passes the JSON-serialized config to `inject()`.
+ * Escape `<` as `\u003c` so a config value cannot close the `<script>` element.
  */
 export const composePreambleCode = ({
   base = "/",
@@ -19,9 +17,13 @@ export const composePreambleCode = ({
   base?: string;
   overlayConfig: false | true | CustomOverlayOptions;
 }): string => {
-  const runtimePath = `${base.endsWith("/") ? base : `${base}/`}${RUNTIME_CLIENT_RUNTIME_PATH.slice(1)}`;
+  const prefix = base.startsWith("/") ? base.replace(TRAILING_SLASH, "") : "";
+  const runtimePath = JSON.stringify(
+    `${prefix}${RUNTIME_CLIENT_RUNTIME_PATH}`,
+  ).replace(/</gu, "\\u003c");
+  const serialized = JSON.stringify(overlayConfig).replace(/</gu, "\\u003c");
   return `
-import { inject } from "${runtimePath}";
-inject({ overlayConfig: ${JSON.stringify(overlayConfig)} });
+import { inject } from ${runtimePath};
+inject({ overlayConfig: ${serialized} });
 `;
 };

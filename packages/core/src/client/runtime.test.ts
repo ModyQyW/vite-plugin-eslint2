@@ -254,6 +254,30 @@ describe("overlay runtime", () => {
     expect(panel.classList.contains("open")).toBe(true);
   });
 
+  it("applies only valid string theme vars without interpolating into style", () => {
+    inject({
+      overlayConfig: {
+        theme: {
+          "--vite-plugin-eslint2-bg": undefined,
+          "--vite-plugin-eslint2-error": "</style><script>alert(1)</script>",
+          "--vite-plugin-eslint2-text": "#eeeeee",
+        },
+      },
+    });
+    const element = document.querySelector(OVERLAY_TAG) as OverlayElement;
+    const style = element.shadowRoot?.querySelector("style");
+    const root = element.shadowRoot?.querySelector(
+      ".root",
+    ) as HTMLDivElement | null;
+    expect(style?.textContent).not.toContain("undefined");
+    expect(style?.textContent).not.toContain("<script>");
+    expect(root?.style.getPropertyValue("--vite-plugin-eslint2-bg")).toBe("");
+    expect(root?.style.getPropertyValue("--vite-plugin-eslint2-text")).toBe(
+      "#eeeeee",
+    );
+    expect(element.shadowRoot?.querySelector("script")).toBeNull();
+  });
+
   it("closes an open panel on Escape and cleans up the keydown listener on disconnect", () => {
     const element = mountOverlay();
     const badge = shadowPart<HTMLButtonElement>(element, ".badge");

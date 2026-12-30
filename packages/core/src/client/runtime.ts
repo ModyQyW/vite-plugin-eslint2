@@ -123,8 +123,7 @@ class VitePluginESLint2Overlay extends HTMLElement {
 
   private renderShell() {
     const { position, zIndex, theme } = this.config;
-    const themeVars = { ...DEFAULT_THEME, ...theme };
-    const themeDecls = Object.entries(themeVars)
+    const defaultThemeDecls = Object.entries(DEFAULT_THEME)
       .map(([k, v]) => `${k}:${v};`)
       .join("");
     const pos = POSITION_STYLES[position];
@@ -133,11 +132,13 @@ class VitePluginESLint2Overlay extends HTMLElement {
       <style>
         :host {
           all: initial;
-          ${themeDecls}
+          ${defaultThemeDecls}
           display: block;
           position: fixed;
           ${pos.host}
           z-index: ${zIndex};
+        }
+        .root {
           font-family: var(--vite-plugin-eslint2-font-mono);
           color: var(--vite-plugin-eslint2-text);
         }
@@ -217,7 +218,8 @@ class VitePluginESLint2Overlay extends HTMLElement {
         }
         .msg {
           display: flex;
-          gap: 10px;
+          flex-wrap: wrap;
+          gap: 4px 10px;
           padding: 3px 0;
           font-size: 13px;
           line-height: 1.5;
@@ -237,18 +239,32 @@ class VitePluginESLint2Overlay extends HTMLElement {
         }
         .msg .text {
           flex: 1 1 auto;
+          min-width: 0;
+          overflow-wrap: anywhere;
         }
         .msg .rule {
           opacity: 0.55;
           font-style: italic;
         }
       </style>
-      <button type="button" class="badge" part="badge" aria-controls="panel" aria-expanded="false">
-        <span class="dot"></span>
-        <span class="label">ESLint</span>
-      </button>
-      <div class="panel" part="panel" id="panel"></div>
+      <div class="root">
+        <button type="button" class="badge" part="badge" aria-controls="panel" aria-expanded="false">
+          <span class="dot"></span>
+          <span class="label">ESLint</span>
+        </button>
+        <div class="panel" part="panel" id="panel"></div>
+      </div>
     `;
+
+    const root = this.shadow.querySelector(".root") as HTMLDivElement;
+    if (theme && typeof theme === "object") {
+      const allowedKeys = Object.keys(DEFAULT_THEME);
+      for (const [key, value] of Object.entries(theme)) {
+        if (allowedKeys.includes(key) && typeof value === "string") {
+          root.style.setProperty(key, value);
+        }
+      }
+    }
 
     const badge = this.shadow.querySelector(".badge") as HTMLButtonElement;
     badge.addEventListener("click", () => this.toggle());
