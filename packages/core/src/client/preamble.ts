@@ -13,10 +13,15 @@ import type { CustomOverlayOptions } from "../types";
  * buffer protocol a single linter does not need.
  */
 export const composePreambleCode = ({
+  base = "/",
   overlayConfig,
 }: {
+  base?: string;
   overlayConfig: false | true | CustomOverlayOptions;
-}): string => `
-import { inject } from "${RUNTIME_CLIENT_RUNTIME_PATH}";
+}): string => {
+  const runtimePath = `${base.endsWith("/") ? base : `${base}/`}${RUNTIME_CLIENT_RUNTIME_PATH.slice(1)}`;
+  return `
+import { inject } from "${runtimePath}";
 inject({ overlayConfig: ${JSON.stringify(overlayConfig)} });
 `;
+};

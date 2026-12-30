@@ -20,6 +20,7 @@ import { makeCountingESLintSource } from "./test-fixtures";
 // run the built package. `beforeAll` rebuilds it to keep dist in step with src.
 const coreRoot = path.resolve(import.meta.dirname, "..");
 const distEntry = path.join(coreRoot, "dist", "index.mjs");
+const RUNTIME_IMPORT_RE = /from\s+"(?<path>[^"]+vite-plugin-eslint2-runtime)"/u;
 
 const countingESLintSource = makeCountingESLintSource({
   initLog: "init.log",
@@ -519,5 +520,153 @@ describe("custom overlay", () => {
 
     handlers.get("watcher:all")?.("unlink", file);
     expect(sent.at(-1)?.payload).toBeUndefined();
+  });
+
+  it("loads the runtime under a non-root Vite base", async ({
+    onTestFinished,
+  }) => {
+    const root = await makeProject({
+      "eslint.config.mjs":
+        "export default [{ rules: { 'no-unused-vars': 'error' } }];\n",
+      "index.html":
+        '<!doctype html><html><head></head><body><script type="module" src="/src/a.js"></script></body></html>',
+      "src/a.js": "export const a = 1;\n",
+    });
+    const server = await createServer({
+      base: "/app/",
+      configFile: false,
+      logLevel: "silent",
+      plugins: [
+        ESLintPlugin({
+          cache: false,
+          customOverlay: true,
+          test: true,
+        }),
+      ],
+      root,
+      server: { port: 0 },
+    });
+    onTestFinished(() => server.close());
+    await server.listen();
+
+    const url = server.resolvedUrls?.local[0];
+    if (!url) {
+      throw new Error("server did not report a local URL");
+    }
+    const html = await (await fetch(url)).text();
+    const match = html.match(RUNTIME_IMPORT_RE);
+    const runtimeImportPath = match?.groups?.path;
+    expect(runtimeImportPath).toBe("/app/@vite-plugin-eslint2-runtime");
+
+    const runtimeResponse = await fetch(new URL(runtimeImportPath ?? "", url));
+    expect(runtimeResponse.status).toBe(200);
+    expect(await runtimeResponse.text()).toContain("createHotContext");
+  });
+});
+
+describe("batch isolation and dev lifecycle", () => {
+  it("isolates errors per file in concurrent transform batches", async ({
+    onTestFinished,
+  }) => {
+    const root = await makeProject({
+      "eslint.config.mjs":
+        "export default [{ rules: { 'no-unused-vars': 'error' } }];\n",
+      "src/bad.js": "const unusedFirst = 1;\nexport const bad = 1;\n",
+      "src/bad2.js": "const unusedSecond = 2;\nexport const bad2 = 2;\n",
+      "src/good.js": "export const good = 3;\n",
+    });
+    const server = await createServer({
+      configFile: false,
+      logLevel: "silent",
+      plugins: [ESLintPlugin({ cache: false, test: true })],
+      root,
+      server: { middlewareMode: true, ws: false },
+    });
+    onTestFinished(() => server.close());
+
+    const [badResult, bad2Result, goodResult] = await Promise.allSettled([
+      server.transformRequest("/src/bad.js"),
+      server.transformRequest("/src/bad2.js"),
+      server.transformRequest("/src/good.js"),
+    ]);
+
+    expect(goodResult.status).toBe("fulfilled");
+    expect(badResult.status).toBe("rejected");
+    expect(bad2Result.status).toBe("rejected");
+    if (badResult.status === "rejected") {
+      expect(badResult.reason.message).toContain("unusedFirst");
+      expect(badResult.reason.message).not.toContain("unusedSecond");
+    }
+    if (bad2Result.status === "rejected") {
+      expect(bad2Result.reason.message).toContain("unusedSecond");
+      expect(bad2Result.reason.message).not.toContain("unusedFirst");
+    }
+  });
+
+  it("resets the full scan cache when a failing file is deleted in lintDirtyOnly: false", async ({
+    onTestFinished,
+  }) => {
+    const root = await makeProject({
+      "eslint.config.mjs":
+        "export default [{ rules: { 'no-unused-vars': 'error' } }];\n",
+      "src/bad.js": "const unused = 1;\nexport const bad = 1;\n",
+      "src/good.js": "export const good = 2;\n",
+    });
+    const server = await createServer({
+      configFile: false,
+      logLevel: "silent",
+      plugins: [
+        ESLintPlugin({ cache: false, lintDirtyOnly: false, test: true }),
+      ],
+      root,
+      server: { middlewareMode: true, ws: false },
+    });
+    onTestFinished(() => server.close());
+
+    await expect(server.transformRequest("/src/good.js")).rejects.toThrow(
+      "unused",
+    );
+
+    const badPath = path.join(root, "src/bad.js");
+    await rm(badPath);
+    server.watcher.emit("all", "unlink", badPath);
+
+    await expect(server.transformRequest("/src/good.js")).resolves.toBeTruthy();
+  });
+
+  it("stops the worker when a dev server with build.watch closes", async () => {
+    const root = await makeProject({
+      "eslint.mjs": countingESLintSource,
+      "src/good.js": "export const good = 1;\n",
+    });
+    const countMessagePorts = () =>
+      process
+        .getActiveResourcesInfo()
+        .filter((resource) => resource === "MessagePort").length;
+    const baselinePorts = countMessagePorts();
+
+    const server = await createServer({
+      build: { watch: {} },
+      configFile: false,
+      logLevel: "silent",
+      plugins: [
+        ESLintPlugin({
+          cache: false,
+          eslintPath: path.join(root, "eslint.mjs"),
+          lintInWorker: true,
+          test: true,
+        }),
+      ],
+      root,
+      server: { middlewareMode: true, ws: false },
+    });
+
+    await server.transformRequest("/src/good.js");
+    expect(countMessagePorts()).toBeGreaterThan(baselinePorts);
+
+    await server.close();
+    await vi.waitFor(() => {
+      expect(countMessagePorts()).toBe(baselinePorts);
+    });
   });
 });

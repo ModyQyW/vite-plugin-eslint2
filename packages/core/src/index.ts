@@ -116,6 +116,8 @@ export default function ESLintPlugin(
   let devServerRef: Vite.ViteDevServer | undefined;
   // Captured in configResolved; the custom overlay only applies in serve.
   let resolvedCommand: "serve" | "build" | undefined;
+  // Captured in configResolved; prefixes the custom overlay runtime import.
+  let resolvedBase = "/";
   // Captured in configResolved; include/exclude and ESLint resolve against it.
   let resolvedRoot: string | undefined;
   // Build watch keeps one ESLint instance and worker alive between rebuilds.
@@ -262,8 +264,9 @@ export default function ESLintPlugin(
       // Resolve the logger, command and root early so hooks can use them. Vite
       // 8's Environment type has no `command` field; capture it from the config.
       ({ logger, command: resolvedCommand, root: resolvedRoot } = config);
+      resolvedBase = config.base || "/";
       const build = config.build as Vite.BuildOptions | undefined;
-      isWatchMode = Boolean(build?.watch);
+      isWatchMode = config.command === "build" && Boolean(build?.watch);
       setTransformIdFilter(config.root);
     },
     configureServer(server) {
@@ -395,6 +398,7 @@ export default function ESLintPlugin(
           tag: "script",
           attrs: { type: "module" },
           children: composePreambleCode({
+            base: resolvedBase,
             overlayConfig: options.customOverlay as
               | false
               | true
